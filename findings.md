@@ -132,6 +132,7 @@ NicoCache_nl は、ニコニコ動画向けのローカル HTTP/HTTPS プロキ�
   2026-10-22の添付実ページでV4構造を確認したが、`/api/watch/v3`と`v3_guest`の匿名実測は
   HTTP 406となったため移行有無は未確定であり、両形式のfixtureを維持する。
 - ユーザー操作、設定、ビルド手順が変わる場合は、付属 README、`documents/`、変更履歴の更新要否も確認する。
+- 5ch ソフトウェア板の NicoCache スレッドへリリース告知などを投稿する手順・仕様（CP932 / NCR 変換、必須/禁止ヘッダー、`Referer` 維持、`<pre>Cookie:` と hidden field の分離など）は [documents/5ch-announcement-guide.md](documents/5ch-announcement-guide.md) にまとめている。
 - `nicocachenl.test/api/v1` REST APIを変更または利用するときは、実装と構造化エラー形式を確認する。代表的な実装は`src/dareka/processor/impl/NicoCacheWebProcessor.java`にある。キャッシュ実体と再生中CMAFは`nicocachenl.test/media/v1`の内部配信経路として扱い、旧`/cache/*`へ戻さない。
 - `window.NicoCache_nl.watch` は互換ヘルパーであり、ニコニコ動画側の構造変更に影響される。動画 ID は URL や呼び出し元、再生状態は `HTMLMediaElement` などページ上の実体を優先し、このヘルパーは型と失敗時処理を確認したフォールバックとして使う。
 - 用途が不明なファイルを推測で変更しない。付属文書、設定、ソース、リンク先を確認する。
