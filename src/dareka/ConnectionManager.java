@@ -27,6 +27,7 @@ import dareka.common.Config;
 import dareka.common.HttpIOException;
 import dareka.common.Logger;
 import dareka.extensions.RequestFilter;
+import dareka.internal.ClientAccessPolicy;
 import dareka.processor.HttpHeader;
 import dareka.processor.HttpRequestHeader;
 import dareka.processor.Processor;
@@ -425,7 +426,7 @@ public class ConnectionManager implements Runnable {
     private Resource getLocalResource(HttpRequestHeader requestHeader
             ) throws IOException {
         if (NicoCacheWebProcessor.HOST.equalsIgnoreCase(requestHeader.getHost())
-                && !browser.getInetAddress().isLoopbackAddress()) {
+                && !ClientAccessPolicy.isAllowed(browser.getInetAddress())) {
             return StringResource.getForbidden();
         }
         if (NicoCacheWebProcessor.HOST.equalsIgnoreCase(requestHeader.getHost())

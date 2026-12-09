@@ -28,6 +28,7 @@ import dareka.common.json.JsonArray;
 import dareka.common.json.JsonObject;
 import dareka.common.json.JsonString;
 import dareka.common.json.JsonValue;
+import dareka.internal.ClientAccessPolicy;
 import dareka.processor.HttpHeader;
 import dareka.processor.HttpRequestHeader;
 import dareka.processor.LocalFileResource;
@@ -80,9 +81,9 @@ public final class NicoCacheWebProcessor implements Processor {
     @Override
     public Resource onRequest(HttpRequestHeader request, Socket browser)
             throws IOException {
-        if (browser == null || !browser.getInetAddress().isLoopbackAddress()) {
-            return error(403, "Forbidden", "loopback_required",
-                    "NicoCache_nlの管理サイトはローカル接続専用です");
+        if (!ClientAccessPolicy.isAllowed(browser)) {
+            return error(403, "Forbidden", "forbidden_address",
+                    "接続元アドレスからのアクセスは許可されていません");
         }
 
         String path = request.getPathWithoutQuery();

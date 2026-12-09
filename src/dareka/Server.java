@@ -33,6 +33,7 @@ import dareka.extensions.ExtensionManager;
 import dareka.extensions.RequestFilter;
 import dareka.extensions.Rewriter;
 import dareka.extensions.SystemEventListener;
+import dareka.internal.ClientAccessPolicy;
 import dareka.processor.Processor;
 import dareka.processor.impl.CacheDirProcessor;
 import dareka.processor.impl.CmafCachingProcessor;
@@ -55,20 +56,20 @@ interface AddrPolicy {
 
 class AddrPolicyFactory {
     public static AddrPolicy getAddrPolicy(String addr) {
-        switch (addr) {
-        case "local":
+        if (addr == null) {
             return null;
+        }
+        switch (addr) {
         case "all":
-            return ip -> true;
         case "lan":
         case "lanC":
-            return ip -> ip[0] == -64/*192*/ && ip[1] == -88/*168*/;
         case "lanB":
-            return ip -> ip[0] == -84/*172*/ && 16 <= ip[1] && ip[1] < 32;
         case "lanA":
-            return ip -> ip[0] == 10;
+            return ip -> ClientAccessPolicy.isAllowedAddressBytes(ip, addr);
+        case "local":
+        default:
+            return null;
         }
-        return null;
     }
 }
 
