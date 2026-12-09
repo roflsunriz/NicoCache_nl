@@ -4,7 +4,14 @@
 旧形式の履歴は `documents/archive/ChangeLog.txt` と
 `documents/archive/変更点.txt` に保存している。
 
-## [Unreleased]
+## [1.9.10] - 2026-12-09
+
+### Changed
+
+- 専用仮想ホスト `nicocachenl.test`（管理サイト・REST API・`/media/v1` メディア配信）への
+  接続元制限をループバック固定から `config.properties` の `allowFrom` 設定値（既定値 `local`、
+  `lan` / `lanC` / `lanB` / `lanA` / `all`）に従うよう変更し、LAN 内の別端末など許可済み
+  アドレスからもアクセスできるようにした。
 
 ### Fixed
 
