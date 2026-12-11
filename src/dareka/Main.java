@@ -10,6 +10,7 @@ import dareka.common.Config;
 import dareka.common.DefaultLoggerHandler;
 import dareka.common.DiskFreeSpace;
 import dareka.common.Logger;
+import dareka.internal.ClientAccessPolicy;
 import dareka.common.TextUtil;
 import dareka.processor.impl.Cache;
 import dareka.processor.impl.ThumbProcessor2;
@@ -180,22 +181,29 @@ public class Main {
                 System.getProperty("os.name"));
 
         Logger.info("port=" + Integer.getInteger("listenPort"));
+        String listenAddress = System.getProperty("listenAddress", "").trim();
+        if (!listenAddress.isEmpty()) {
+            Logger.info("listenAddress=" + listenAddress);
+        }
         if (System.getProperty("proxyHost").equals("")) {
             Logger.info("direct mode (no secondary proxy)");
         } else {
             Logger.info("proxy host=" + System.getProperty("proxyHost"));
             Logger.info("proxy port=" + Integer.getInteger("proxyPort"));
         }
+        String proxyAuthUser = System.getProperty("proxyAuthUser", "");
+        if (!proxyAuthUser.isEmpty()) {
+            Logger.info("proxyAuth=enabled (Basic)");
+        }
 
         // [nl] IP制限
         String allowFrom = System.getProperty("allowFrom");
-        if (allowFrom.equals("local")) {
+        if (ClientAccessPolicy.isLocalOnly(allowFrom)) {
             Logger.info(" => Only localhost Allowed");
-        } else if (allowFrom.equals("all")) {
+        } else if ("all".equals(allowFrom)) {
             Logger.info(" => Anyone can access NicoCache");
-        } else if (allowFrom.startsWith("lan")) {
-            Logger.info(" => Only LAN Address can access NicoCache (mode: %s)",
-                    allowFrom);
+        } else if (ClientAccessPolicy.isValidPolicy(allowFrom)) {
+            Logger.info(" => Allowed client addresses: %s", allowFrom);
         } else {
             Logger.info(" => Invalid allowFrom setting. Assumes 'local' mode.");
         }

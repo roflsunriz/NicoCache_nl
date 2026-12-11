@@ -16,7 +16,10 @@ import java.util.regex.PatternSyntaxException;
 import dareka.common.CloseUtil;
 import dareka.common.FileUtil;
 import dareka.common.Logger;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import dareka.extensions.SystemEventListener;
+import dareka.internal.ClientAccessPolicy;
 
 /**
  * Implementation for basic NicoCache_nl configuration.
@@ -58,6 +61,19 @@ public class NLConfig extends BasicConfig {
             return null;
         }
         switch (key) {
+        case "listenAddress": {
+            String trimmed = value.trim();
+            if (!trimmed.isEmpty()) {
+                try {
+                    InetAddress.getByName(trimmed);
+                } catch (UnknownHostException e) {
+                    warnInvalidProperty(key, value);
+                    return null;
+                }
+            }
+            value = trimmed;
+            break;
+        }
         case "listenPort":
         case "controlPort":
         case "proxyPort": {
@@ -69,11 +85,18 @@ public class NLConfig extends BasicConfig {
             }
             break;
         }
-        case "allowFrom":
-            if ("lan".equals(value)) {
+        case "allowFrom": {
+            String trimmed = value.trim();
+            if ("lan".equals(trimmed)) {
                 value = "lanC";
+            } else if (!ClientAccessPolicy.isValidPolicy(trimmed)) {
+                warnInvalidProperty(key, value);
+                return null;
+            } else {
+                value = trimmed;
             }
             break;
+        }
         case "speedLimit": {
             int limit = parseInt(value, 0);
             if (limit < 0 || (0 < limit && limit < 8) || 1000 < limit) {

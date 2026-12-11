@@ -174,6 +174,22 @@ java -jar NicoCacheLauncher.jar --headless --check-data-root
   Labで事前検査できるようになりました。独自フィルターは利用者データの`nlFilters/`へ置き、
   検査するときは`nlFilters/tools/nlfilter-lab/`を使用します。
 
+## 別ホストからフォワードプロキシーとして使う（FoxyProxy 連携）
+
+LAN や VPN 上の別マシン（Linux サーバーなど）で NicoCache_nl を常駐させ、クライアント側のブラウザー（FoxyProxy 等）からフォワードプロキシーとして接続できます。
+
+1. **サーバー側 `config.properties` の設定**:
+   - `allowFrom`: `local`（既定値）、`all`、`lan` / `lanA` / `lanB` / `lanC` に加え、IPv4/IPv6 アドレスや CIDR のカンマ区切り指定（例: `192.168.1.0/24,100.64.0.0/10`）に対応しています。
+   - `listenAddress`（任意）: 待受 IP アドレスを指定します（空の場合は `allowFrom=local` ならループバック、それ以外は `0.0.0.0`）。VPN インターフェース等に限定したい場合に指定してください。
+   - `proxyAuthUser` / `proxyAuthPassword`（任意）: `proxyAuthUser` を設定すると、プロキシー接続時に Basic 認証（`407 Proxy Authentication Required`）を要求します。
+2. **サーバー側の起動（ヘッドレス）**:
+   ```sh
+   java -jar NicoCacheLauncher.jar --headless --start
+   ```
+3. **クライアント側の設定**:
+   - **CA 証明書の登録**: HTTPS サイト（ニコニコ動画や `https://nicocachenl.test/`）を扱うため、サーバー側の `certs/ca.cer` をクライアント OS／ブラウザーへ信頼済みルート証明書としてインポートします。
+   - **FoxyProxy のルール設定**: プロキシー種別を HTTP、ホストにサーバーの IP、ポートに `listenPort`（既定 `8080`、認証設定時はユーザー名・パスワード）を設定します。特定のサイトだけを通すパターン運用をする場合は、ニコニコ関連ドメインに加えて `nicocachenl.test` もプロキシー対象に含めてください（管理画面やキャッシュ再生 `/media/v1` に必要です）。
+
 ## 依存更新の自動処理
 
 更新PRの取り込みは、必要なCIチェックにすべて成功したものだけを対象に、毎月28日18:00（Asia/Tokyo）の月末処理で行います。

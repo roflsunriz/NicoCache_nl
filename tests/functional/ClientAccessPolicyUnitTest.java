@@ -22,6 +22,7 @@ public final class ClientAccessPolicyUnitTest {
 
     public static void run() throws Exception {
         testAddressMatching();
+        testCidrAndMultiplePolicies();
         testNicoCacheWebProcessorAllowFrom();
     }
 
@@ -66,6 +67,39 @@ public final class ClientAccessPolicyUnitTest {
         assertTrue(!ClientAccessPolicy.isAllowed(publicIp, "lanB"), "public IP rejected in lanB");
         assertTrue(!ClientAccessPolicy.isAllowed(publicIp, "lanA"), "public IP rejected in lanA");
         assertTrue(ClientAccessPolicy.isAllowed(publicIp, "all"), "public IP allowed in all");
+    }
+
+    private static void testCidrAndMultiplePolicies() throws Exception {
+        InetAddress vpnClient = InetAddress.getByAddress(new byte[] { 100, 64, 12, 34 });
+        InetAddress vpnOut = InetAddress.getByAddress(new byte[] { 100, (byte) 128, 0, 1 });
+        InetAddress singleIp = InetAddress.getByAddress(new byte[] { (byte) 203, 0, 113, 42 });
+        InetAddress ipv6Ula = InetAddress.getByName("fd12:3456:789a::1");
+        InetAddress ipv6Out = InetAddress.getByName("2001:db8::1");
+
+        assertTrue(ClientAccessPolicy.isAllowed(vpnClient, "100.64.0.0/10"),
+                "CGNAT IP must match 100.64.0.0/10");
+        assertTrue(!ClientAccessPolicy.isAllowed(vpnOut, "100.64.0.0/10"),
+                "100.128.0.1 must not match 100.64.0.0/10");
+        assertTrue(ClientAccessPolicy.isAllowed(singleIp, "192.168.1.0/24, 203.0.113.42"),
+                "comma-separated IP list must allow exact IP");
+        assertTrue(!ClientAccessPolicy.isAllowed(vpnOut, "192.168.1.0/24, 203.0.113.42"),
+                "unrelated IP must be rejected in comma-separated list");
+        assertTrue(ClientAccessPolicy.isAllowed(ipv6Ula, "fd00::/8"),
+                "IPv6 ULA must match fd00::/8");
+        assertTrue(!ClientAccessPolicy.isAllowed(ipv6Out, "fd00::/8"),
+                "2001:db8::1 must not match fd00::/8");
+
+        assertTrue(ClientAccessPolicy.isValidPolicy("local"), "local is valid");
+        assertTrue(ClientAccessPolicy.isValidPolicy("lan, 100.64.0.0/10, fd00::/8"),
+                "mixed policy is valid");
+        assertTrue(!ClientAccessPolicy.isValidPolicy(""), "empty policy is invalid");
+        assertTrue(!ClientAccessPolicy.isValidPolicy("192.168.1.0/33"),
+                "out-of-range IPv4 prefix is invalid");
+        assertTrue(!ClientAccessPolicy.isValidPolicy("example.com"),
+                "hostname is invalid");
+        assertTrue(ClientAccessPolicy.isLocalOnly("local"), "local is local-only");
+        assertTrue(!ClientAccessPolicy.isLocalOnly("192.168.1.0/24"),
+                "CIDR is not local-only");
     }
 
     private static void testNicoCacheWebProcessorAllowFrom() throws Exception {

@@ -56,20 +56,11 @@ interface AddrPolicy {
 
 class AddrPolicyFactory {
     public static AddrPolicy getAddrPolicy(String addr) {
-        if (addr == null) {
+        if (addr == null || ClientAccessPolicy.isLocalOnly(addr)
+                || !ClientAccessPolicy.isValidPolicy(addr)) {
             return null;
         }
-        switch (addr) {
-        case "all":
-        case "lan":
-        case "lanC":
-        case "lanB":
-        case "lanA":
-            return ip -> ClientAccessPolicy.isAllowedAddressBytes(ip, addr);
-        case "local":
-        default:
-            return null;
-        }
+        return ip -> ClientAccessPolicy.isAllowedAddressBytes(ip, addr);
     }
 }
 
@@ -228,7 +219,11 @@ public class Server {
 
         try {
             // [nl] IP制限
-            if(!from.equals("local")) {
+            String listenAddress = System.getProperty("listenAddress", "").trim();
+            if (!listenAddress.isEmpty()) {
+                serverSocket.bind(new InetSocketAddress(
+                        InetAddress.getByName(listenAddress), port));
+            } else if (!ClientAccessPolicy.isLocalOnly(from)) {
                 serverSocket.bind(new InetSocketAddress(port));
             } else {
                 serverSocket.bind(new InetSocketAddress(

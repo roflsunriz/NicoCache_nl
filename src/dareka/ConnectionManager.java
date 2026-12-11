@@ -28,6 +28,7 @@ import dareka.common.HttpIOException;
 import dareka.common.Logger;
 import dareka.extensions.RequestFilter;
 import dareka.internal.ClientAccessPolicy;
+import dareka.internal.ProxyAuthenticator;
 import dareka.processor.HttpHeader;
 import dareka.processor.HttpRequestHeader;
 import dareka.processor.Processor;
@@ -283,6 +284,15 @@ public class ConnectionManager implements Runnable {
         if (Boolean.getBoolean("showRequestHeader")) { // [nl]
             String header = requestHeader.toString();
             Logger.info(header.substring(0, header.length() - 2));
+        }
+
+        if (!tlsLoopback && ProxyAuthenticator.isEnabled()) {
+            if (!ProxyAuthenticator.isAuthorized(requestHeader)) {
+                Resource authRequired = ProxyAuthenticator
+                        .createAuthRequiredResource("NicoCache_nl");
+                return authRequired.transferTo(browser, requestHeader, config);
+            }
+            requestHeader.removeMessageHeader(ProxyAuthenticator.PROXY_AUTHORIZATION);
         }
 
         // debugリソースの処理

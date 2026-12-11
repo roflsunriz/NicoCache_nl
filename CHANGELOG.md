@@ -4,6 +4,19 @@
 旧形式の履歴は `documents/archive/ChangeLog.txt` と
 `documents/archive/変更点.txt` に保存している。
 
+## [Unreleased]
+
+### Added
+
+- `allowFrom` に IPv4/IPv6 アドレス・CIDR 表記およびカンマ区切りによる複数指定を追加し、
+  LAN 以外の VPN サブネットや特定クライアント IP からのフォワードプロキシー接続を許可できるようにした。
+- 待受ネットワークインターフェースを限定する `listenAddress` 設定を `config.properties` に追加した。
+- プロキシー接続時に Basic 認証（`407 Proxy Authentication Required`）を要求できる
+  `proxyAuthUser` / `proxyAuthPassword` 設定を追加した。
+- 別ホスト常駐＋FoxyProxy 構成向けのセットアップ案内を `README.md` へ追加した。
+- GitHub Actions 上で macOS `.pkg` インストールおよびヘッドレス初回セットアップを再現検証する
+  手動ワークフロー（`.github/workflows/macos-pkg-diagnosis.yml`）を追加した。
+
 ## [1.9.10] - 2026-12-09
 
 ### Changed

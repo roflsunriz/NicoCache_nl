@@ -22,9 +22,12 @@ public class BasicConfig extends Config {
     @Override
     protected void doSetDefaults(Properties properties) {
         properties.setProperty("listenPort", "8080");
+        properties.setProperty("listenAddress", "");
         properties.setProperty("controlPort", "0");
         properties.setProperty("proxyHost", "");
         properties.setProperty("proxyPort", "8081");
+        properties.setProperty("proxyAuthUser", "");
+        properties.setProperty("proxyAuthPassword", "");
         properties.setProperty("title", "true");
         properties.setProperty("touchCache", "true");
         properties.setProperty("readTimeout", "600000");

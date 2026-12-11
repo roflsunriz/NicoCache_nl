@@ -166,6 +166,8 @@ public final class FunctionalTestMain {
                         HttpEncodingUnitTest::run);
                 run("allowFrom client access policy and nicocachenl.test restriction",
                         ClientAccessPolicyUnitTest::run);
+                run("proxy Basic authentication",
+                        ProxyAuthenticatorUnitTest::run);
                 run("forward proxy GET/POST/HEAD and upstream status", this::testForwardProxy);
                 run("forward proxy byte range", this::testForwardProxyRange);
                 run("HTTPS CONNECT and TLS loopback", this::testHttpsMitmLocalFile);
