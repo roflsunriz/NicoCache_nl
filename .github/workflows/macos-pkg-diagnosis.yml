@@ -1,0 +1,144 @@
+name: macOS PKG Diagnosis
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner label (e.g. macos-latest, macos-15, macos-26)
+        required: true
+        default: macos-latest
+        type: string
+      app_version:
+        description: Application version for generated PKG
+        required: true
+        default: 1.9.10
+        type: string
+      trust_ca:
+        description: Enable CA certificate trust during headless setup
+        required: true
+        default: true
+        type: boolean
+      configure_proxy:
+        description: Enable OS proxy configuration during headless setup
+        required: true
+        default: true
+        type: boolean
+      auto_start:
+        description: Enable LaunchAgents auto-start during headless setup
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Diagnose macOS PKG install and first-run setup
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up default Temurin 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version-file: '.java-version'
+
+      - name: Collect macOS environment baseline
+        shell: pwsh
+        run: |
+          $diagDir = '.test-work/macos-pkg-diagnosis'
+          New-Item -ItemType Directory -Force -Path $diagDir | Out-Null
+          $report = Join-Path $diagDir 'environment.txt'
+          @(
+            "=== sw_vers ==="
+            (& sw_vers 2>&1)
+            "=== uname -a ==="
+            (& uname -a 2>&1)
+            "=== id ==="
+            (& id 2>&1)
+            "=== security list-keychains ==="
+            (& security list-keychains 2>&1)
+            "=== networksetup -listallnetworkservices ==="
+            (& networksetup -listallnetworkservices 2>&1)
+          ) | Out-File -FilePath $report -Encoding utf8
+          Get-Content -LiteralPath $report
+
+      - name: Build macOS PKG
+        shell: pwsh
+        run: ./packaging/unix/build-package.ps1 -Platform MacOS -PackageType Pkg -AppVersion "${{ inputs.app_version }}"
+
+      - name: Install PKG and run headless first-run setup
+        shell: pwsh
+        run: |
+          $diagDir = (Resolve-Path '.test-work/macos-pkg-diagnosis').Path
+          $pkg = Get-ChildItem -Path '.test-work' -Recurse -Filter "NicoCache_nl-${{ inputs.app_version }}-macos-*.pkg" |
+            Select-Object -First 1
+          if (-not $pkg) {
+            throw 'Generated macOS PKG was not found.'
+          }
+
+          $installLog = Join-Path $diagDir 'installer.log'
+          & sudo installer -pkg $pkg.FullName -target / -verboseR 2>&1 | Tee-Object -FilePath $installLog
+          if ($LASTEXITCODE -ne 0) {
+            throw "installer failed with exit code $LASTEXITCODE"
+          }
+
+          $appDir = '/Applications/NicoCache_nl'
+          $java = Join-Path $appDir 'jre/bin/java'
+          $launcher = Join-Path $appDir 'NicoCacheLauncher.jar'
+          $dataDir = Join-Path $diagDir 'user-data'
+          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+
+          $setupLog = Join-Path $diagDir 'first-run-setup.log'
+          $setupArgs = @(
+            '-jar', $launcher,
+            '--headless',
+            '--setup',
+            '--setup-data-dir', $dataDir,
+            '--setup-https=true',
+            "--setup-trust-ca=${{ inputs.trust_ca }}",
+            "--setup-configure-proxy=${{ inputs.configure_proxy }}",
+            "--setup-auto-start=${{ inputs.auto_start }}"
+          )
+          & $java @setupArgs 2>&1 | Tee-Object -FilePath $setupLog
+          $setupExit = $LASTEXITCODE
+          "setup_exit_code=$setupExit" | Add-Content -LiteralPath $setupLog -Encoding utf8
+
+          $errorFile = Join-Path $dataDir 'data/setup-unix-error.txt'
+          if (Test-Path -LiteralPath $errorFile) {
+            Write-Output '=== data/setup-unix-error.txt ==='
+            Get-Content -LiteralPath $errorFile
+            Copy-Item -LiteralPath $errorFile -Destination (Join-Path $diagDir 'setup-unix-error.txt') -Force
+          }
+
+          if ($setupExit -ne 0) {
+            throw "Headless first-run setup failed with exit code $setupExit"
+          }
+
+      - name: Rollback OS changes and remove installed app
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $appDir = '/Applications/NicoCache_nl'
+          $java = Join-Path $appDir 'jre/bin/java'
+          $launcher = Join-Path $appDir 'NicoCacheLauncher.jar'
+          $dataDir = (Resolve-Path '.test-work/macos-pkg-diagnosis/user-data' -ErrorAction SilentlyContinue).Path
+          if ((Test-Path -LiteralPath $java) -and (Test-Path -LiteralPath $launcher) -and $dataDir) {
+            & $java -jar $launcher --headless --setup-rollback --setup-data-dir $dataDir 2>&1 | Out-Host
+          }
+          if (Test-Path -LiteralPath $appDir) {
+            & sudo rm -rf $appDir
+          }
+
+      - name: Upload macOS diagnosis artifacts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-pkg-diagnosis
+          if-no-files-found: warn
+          include-hidden-files: true
+          path: .test-work/macos-pkg-diagnosis/**
