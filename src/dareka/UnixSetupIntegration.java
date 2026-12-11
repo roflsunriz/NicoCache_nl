@@ -137,7 +137,7 @@ final class UnixSetupIntegration
         writeState(state);
         if (!preexisting) {
             if (platform == PlatformSupport.Kind.MACOS) {
-                run(List.of("security", "add-trusted-cert", "-d", "-r",
+                run(List.of("security", "add-trusted-cert", "-r",
                         "trustRoot", "-k", state.getProperty("certificate.keychain"),
                         certificate.toString()));
             } else {

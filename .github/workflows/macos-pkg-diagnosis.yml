@@ -14,9 +14,9 @@ on:
         default: 1.9.10
         type: string
       trust_ca:
-        description: Enable CA certificate trust during headless setup
+        description: Enable CA certificate trust during headless setup (requires GUI auth on macOS)
         required: true
-        default: true
+        default: false
         type: boolean
       configure_proxy:
         description: Enable OS proxy configuration during headless setup
