@@ -4,7 +4,7 @@
 旧形式の履歴は `documents/archive/ChangeLog.txt` と
 `documents/archive/変更点.txt` に保存している。
 
-## [Unreleased]
+## [1.9.11] - 2026-12-11
 
 ### Added
 
