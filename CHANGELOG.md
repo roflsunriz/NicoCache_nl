@@ -4,6 +4,23 @@
 旧形式の履歴は `documents/archive/ChangeLog.txt` と
 `documents/archive/変更点.txt` に保存している。
 
+## [1.9.14] - 2026-12-11
+
+### Changed
+
+- Lean 4（ormal/cache-reader/CacheReader/CostModel.lean）で 5000万件規模のピークヒープ・
+  インデックス二重保持・ハッシュテーブル再ハッシュ回数のコストモデルを構築し、証明義務から
+  導出した以下の構造的ボトルネックを解消した。
+  - 単一品質の動画 ID が大部分を占める id2Videos に 24 バイトの CompactSingletonSortedSet を
+    導入し（複数品質登録時のみ ConcurrentSkipListSet へ昇格）、5000万件時のセット管理ヒープを
+    約 1/10（240 B/件 → 24 B/件）へ削減した。
+  - 永続キャッシュインデックスをフォーマット v2（v1 から自動移行）へ拡張し、起動時は
+    O(1) トレイラー読み取りによる 4 マップ事前容量確保（リHashing 回数 22 回 → 0 回）と、
+    O(1) エントリーメモリーの単一パスストリーミング再生（streamReplay）を行うようにした。
+  - 更新時のインデックス書き出しをディレクトリ単位のストリーミング方式（StreamingIndexWriter＋
+    未変更ディレクトリの生コピー）へ切り替え、O(N) の重複スナップショット保持および書き出し時の
+    余分な ile.length() システムコールを排除した。
+  - .folder 削除時の到達性ガードおよび SearchCachesTask のワーカー起動・ロック競合修正を追加した。
 ## [1.9.13] - 2026-12-11
 
 ### Changed
