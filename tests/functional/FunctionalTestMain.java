@@ -166,6 +166,8 @@ public final class FunctionalTestMain {
                         HttpEncodingUnitTest::run);
                 run("allowFrom client access policy and nicocachenl.test restriction",
                         ClientAccessPolicyUnitTest::run);
+                run("verified fast cache filename parser and incremental index",
+                        CacheReaderOptimizationUnitTest::run);
                 run("proxy Basic authentication",
                         ProxyAuthenticatorUnitTest::run);
                 run("forward proxy GET/POST/HEAD and upstream status", this::testForwardProxy);

@@ -24,7 +24,10 @@ import java.util.SortedSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,6 +49,9 @@ import dareka.common.FileUtil;
 import dareka.common.LRUMap;
 import dareka.common.Logger;
 import dareka.common.M3u8Util;
+import dareka.internal.CacheFilenameParser;
+import dareka.internal.CacheIndexStore;
+import dareka.internal.FastDirectoryScanner;
 import dareka.internal.StartupProgress;
 import dareka.processor.util.FlvParser;
 import dareka.processor.util.LocalFlvTemplate;
@@ -173,7 +179,6 @@ public class CacheManager {
     protected static File video2File_put(VideoDescriptor video, File cacheFile) {
         video2FileLock.writeLock().lock();
         try {
-            initialScanTotalSize = -1L;
             removeXmlCache(TYPE_CACHELIST, video2dir.get(video));
             removeXmlCache(TYPE_CACHELIST_ALL, null);
             if (cacheFile != null) {
@@ -189,10 +194,18 @@ public class CacheManager {
                     if (!video.isDmc()) {
                         _id2File.put(video.getId() + (video.isLow() ? "low" : ""), cacheFile);
                     }
-                    return video2File.put(video, cacheFile);
+                    File prev = video2File.put(video, cacheFile);
+                    if (prev == null && initialScanTotalSize >= 0L) {
+                        initialScanTotalSize += cacheFile.isDirectory() ? 0L : cacheFile.length();
+                    } else {
+                        initialScanTotalSize = -1L;
+                    }
+                    return prev;
                 }
+                initialScanTotalSize = -1L;
                 return null;
             } else {
+                initialScanTotalSize = -1L;
                 video2dir.remove(video);
                 File result = video2File.remove(video);
                 unregisterVideoDescriptorIfUnused(video);
@@ -326,16 +339,63 @@ public class CacheManager {
         return cacheDir.getAbsolutePath();
     }
 
+    private static final int PROGRESS_BATCH_SIZE = 256;
+    private static final int SYNC_INDEX_SAVE_THRESHOLD = 50_000;
+    private static final AtomicReference<Thread> pendingIndexSaveThread =
+            new AtomicReference<>();
+
+    private static File cacheIndexFile() {
+        return UserDataPaths.userFile("data/cache-index-v1.bin");
+    }
+
+    private static void awaitPendingIndexSave() {
+        Thread pending = pendingIndexSaveThread.getAndSet(null);
+        if (pending != null && pending.isAlive()) {
+            try {
+                pending.join(30_000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     // キャッシュフォルダを探索
     protected static void searchCachesOnADirectory(File dir) {
-        SearchCachesTask task = new SearchCachesTask(dir);
+        long startNanos = System.nanoTime();
+        awaitPendingIndexSave();
+        boolean indexEnabled = !Boolean.getBoolean("nicocache.disableCacheIndex");
+        File indexFile = indexEnabled ? cacheIndexFile() : null;
+        CacheIndexStore.LoadedIndex loadedIndex = indexEnabled
+                ? CacheIndexStore.load(indexFile, dir)
+                : CacheIndexStore.LoadedIndex.EMPTY;
+
+        SearchCachesTask task = new SearchCachesTask(dir, loadedIndex.snapshots);
         task.run();
-        long totalSize = 0L;
-        for (Long size : task.scannedFileSizes.values()) {
-            totalSize += size;
+        initialScanTotalSize = task.getTotalSize();
+
+        if (indexEnabled && (task.hasLiveScannedDirectories()
+                || loadedIndex.snapshots.isEmpty()
+                || task.newSnapshots.size() != loadedIndex.snapshots.size())) {
+            int entryCount = video2File.size();
+            Map<String, CacheIndexStore.DirSnapshot> snapshotsToSave = task.newSnapshots;
+            if (entryCount <= SYNC_INDEX_SAVE_THRESHOLD) {
+                CacheIndexStore.save(indexFile, dir, snapshotsToSave, entryCount);
+            } else {
+                Thread saver = new Thread(() -> {
+                    CacheIndexStore.save(indexFile, dir, snapshotsToSave, entryCount);
+                }, "nicocache-index-save");
+                saver.setDaemon(true);
+                pendingIndexSaveThread.set(saver);
+                saver.start();
+            }
         }
-        initialScanTotalSize = totalSize;
-        Logger.debug("SearchCachesTask.max_ntask = " + task.maxNumberOfTask.get());
+
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+        Logger.debug("SearchCachesTask: entries=" + video2File.size()
+                + ", dirs(cached=" + task.cachedDirCount.get()
+                + ", live=" + task.liveDirCount.get() + ")"
+                + ", max_ntask=" + task.maxNumberOfTask.get()
+                + ", elapsedMs=" + elapsedMs);
     }
 
     private static class SearchCachesTask implements Runnable {
@@ -345,27 +405,30 @@ public class CacheManager {
         private final LinkedBlockingDeque<DirectoryTask> stack =
                 new LinkedBlockingDeque<>();
         private final AtomicLong ntask = new AtomicLong(0);
-        private final ConcurrentHashMap<VideoDescriptor, Long> scannedFileSizes =
+        private final LongAdder totalSizeAdder = new LongAdder();
+        private final Map<String, CacheIndexStore.DirSnapshot> loadedSnapshots;
+        private final ConcurrentHashMap<String, CacheIndexStore.DirSnapshot> newSnapshots =
                 new ConcurrentHashMap<>();
+        private final AtomicBoolean liveScannedAny = new AtomicBoolean(false);
+        private final AtomicLong cachedDirCount = new AtomicLong(0);
+        private final AtomicLong liveDirCount = new AtomicLong(0);
 
         private final int number_of_threads;
 
-        public SearchCachesTask(File dir) {
+        public SearchCachesTask(File dir, Map<String, CacheIndexStore.DirSnapshot> loadedSnapshots) {
+            this.loadedSnapshots = loadedSnapshots != null ? loadedSnapshots : Collections.emptyMap();
             addTask(dir, "", 1, false);
             int cores = Runtime.getRuntime().availableProcessors();
-            if (FileUtil.DIR_HAS_FILE_ATTRIBUTES) {
-                if (cores >= 4)
-                    number_of_threads = 3;
-                else if (cores >= 2)
-                    number_of_threads = 2;
-                else
-                    number_of_threads = 1;
-            } else {
-                if (cores > 2)
-                    number_of_threads = 2;
-                else
-                    number_of_threads = 1;
-            }
+            number_of_threads = Math.min(Math.max(1, cores), 8);
+        }
+
+        public long getTotalSize() {
+            long total = totalSizeAdder.sum();
+            return total < 0L ? 0L : total;
+        }
+
+        public boolean hasLiveScannedDirectories() {
+            return liveScannedAny.get();
         }
 
         public synchronized void run() {
@@ -386,7 +449,7 @@ public class CacheManager {
                     }
                 } catch (InterruptedException e) {
                 }
-            });
+            }, "nicocache-cache-scan");
             thread.start();
             threads.add(thread);
         }
@@ -415,6 +478,23 @@ public class CacheManager {
             maxNumberOfTask.getAndAccumulate(ntask.get(), Math::max);
         }
 
+        private void recordCompletedCache(VideoDescriptor vd, File file, String dirPath, long entrySize) {
+            File prev = video2File.put(vd, file);
+            video2dir.put(vd, dirPath);
+            if (prev == null) {
+                if (entrySize > 0L) {
+                    totalSizeAdder.add(entrySize);
+                }
+            } else {
+                long prevSize = prev.isDirectory() ? 0L : prev.length();
+                totalSizeAdder.add(entrySize - prevSize);
+            }
+            if (!vd.isDmc()) {
+                _id2File.put(vd.getId() + (vd.isLow() ? "low" : ""), file);
+            }
+            registerVideoDescriptorForInit(vd);
+        }
+
         class DirectoryTask implements Runnable {
 
             public File dir;
@@ -431,9 +511,6 @@ public class CacheManager {
             }
 
             public void run() {
-                // Logger.debugWithThread("[" + ntask + "] " + path);
-                // Logger.debugWithThread(ForkJoinPool.commonPool().toString());
-
                 // '#'から始まるパスは無視する
                 if (path.startsWith("#") && !inDotFolder) {
                     return;
@@ -445,38 +522,169 @@ public class CacheManager {
                 dirList.add(path);
                 dir2File.put(path, dir);
 
-                Stream<FileUtil.FileWithBasicFileAttributes> entries =
-                        FileUtil.getEntriesStream(dir);
-                if (!FileUtil.DIR_HAS_FILE_ATTRIBUTES) {
-                    entries = entries.parallel();
+                String dirKey = CacheIndexStore.normalizeDirKey(dir);
+                long liveMtime = dir.lastModified();
+                CacheIndexStore.DirSnapshot snap = loadedSnapshots.get(dirKey);
+                if (snap != null && snap.isValid(dir, liveMtime)) {
+                    replaySnapshot(dirKey, snap);
+                    return;
                 }
-                entries.forEach(entry -> {
-                    StartupProgress.recordScannedEntry();
-                    boolean isDir = entry.attrs != null
-                            ? entry.attrs.isDirectory()
-                            : entry.file.isDirectory();
-                    if (isDir && !entry.file.getName().endsWith(Cache.HLS)) {
-                        String subPath = path + "/" + entry.file.getName();
-                        addTask(entry.file, subPath, depth + 1, inDotFolder);
-                    } else if (!isDir && entry.file.getName().endsWith(".folder") && !inDotFolder) {
-                        File extDir = parseFolderFile(entry.file);
+
+                liveScannedAny.set(true);
+                liveDirCount.incrementAndGet();
+                scanLiveDirectory(dirKey, liveMtime);
+            }
+
+            private void replaySnapshot(String dirKey, CacheIndexStore.DirSnapshot snap) {
+                cachedDirCount.incrementAndGet();
+                newSnapshots.put(dirKey, snap);
+
+                long pendingProgress = 0L;
+                for (String subName : snap.subDirNames) {
+                    addTask(new File(dir, subName), path + "/" + subName, depth + 1, inDotFolder);
+                    if (++pendingProgress >= PROGRESS_BATCH_SIZE) {
+                        StartupProgress.recordScannedEntries(pendingProgress);
+                        pendingProgress = 0L;
+                    }
+                }
+                if (!inDotFolder) {
+                    for (CacheIndexStore.DotFolderRef df : snap.dotFolders) {
+                        File extDir = new File(df.targetPath);
+                        if (extDir.isDirectory()) {
+                            String extName = df.filename.substring(0, df.filename.length() - 7);
+                            String subPath = (depth != 1 ? "/" : "") + extName;
+                            addTask(extDir, subPath, depth + 1, true);
+                        }
+                        if (++pendingProgress >= PROGRESS_BATCH_SIZE) {
+                            StartupProgress.recordScannedEntries(pendingProgress);
+                            pendingProgress = 0L;
+                        }
+                    }
+                }
+                for (CacheIndexStore.CachedFileEntry entry : snap.entries) {
+                    VideoDescriptor vd = entry.dmc
+                            ? VideoDescriptor.newDmc(entry.id, entry.postfix, entry.low,
+                                    entry.videoMode, entry.videoBitrate, entry.audioBitrate,
+                                    entry.srcId == null ? "" : entry.srcId)
+                            : VideoDescriptor.newClassic(entry.id, entry.postfix, entry.low);
+                    recordCompletedCache(vd, new File(dir, entry.filename), path, entry.size);
+                    if (++pendingProgress >= PROGRESS_BATCH_SIZE) {
+                        StartupProgress.recordScannedEntries(pendingProgress);
+                        pendingProgress = 0L;
+                    }
+                }
+                if (pendingProgress > 0L) {
+                    StartupProgress.recordScannedEntries(pendingProgress);
+                }
+            }
+
+            private void scanLiveDirectory(String dirKey, long liveMtime) {
+                List<String> subDirNames = new ArrayList<>();
+                List<CacheIndexStore.DotFolderRef> dotFolders = new ArrayList<>();
+                List<CacheIndexStore.CachedFileEntry> snapshotEntries = new ArrayList<>();
+                boolean[] hasTmpOrKulow = new boolean[] { false };
+                long[] pendingProgress = new long[] { 0L };
+
+                FastDirectoryScanner.forEachEntry(dir, (entryFile, attrs) -> {
+                    if (++pendingProgress[0] >= PROGRESS_BATCH_SIZE) {
+                        StartupProgress.recordScannedEntries(pendingProgress[0]);
+                        pendingProgress[0] = 0L;
+                    }
+                    String rawName = entryFile.getName();
+                    boolean isDir = attrs != null
+                            ? attrs.isDirectory()
+                            : entryFile.isDirectory();
+                    if (isDir && !rawName.endsWith(Cache.HLS)) {
+                        subDirNames.add(rawName);
+                        String subPath = path + "/" + rawName;
+                        addTask(entryFile, subPath, depth + 1, inDotFolder);
+                    } else if (!isDir && rawName.endsWith(".folder") && !inDotFolder) {
+                        File extDir = parseFolderFile(entryFile);
                         if (extDir != null) {
-                            String extName = entry.file.getName().replaceFirst("\\.folder$", "");
+                            long dfMtime = attrs != null ? attrs.lastModifiedTime().toMillis() : entryFile.lastModified();
+                            long dfSize = attrs != null ? attrs.size() : entryFile.length();
+                            dotFolders.add(new CacheIndexStore.DotFolderRef(
+                                    rawName, dfMtime, dfSize, CacheIndexStore.normalizeDirKey(extDir)));
+                            String extName = rawName.substring(0, rawName.length() - 7);
                             String subPath = (depth != 1 ? "/" : "") + extName;
                             addTask(extDir, subPath, depth + 1, true);
                         }
                     } else {
-                        File file = fixKuLow(entry.file);
-                        long entrySize = (!isDir && entry.attrs != null)
-                                ? entry.attrs.size()
-                                : 0L;
-                        putCacheFile2Table(file, path, depth, entrySize, scannedFileSizes);
+                        if (CacheFilenameParser.mightBeKuLow(rawName)) {
+                            hasTmpOrKulow[0] = true;
+                        }
+                        File file = fixKuLow(entryFile);
+                        long entrySize = (!isDir && attrs != null) ? attrs.size() : 0L;
+                        String filename = file.getName();
+                        boolean tmp = filename.startsWith(NLTMP_);
+                        if (tmp) {
+                            hasTmpOrKulow[0] = true;
+                        }
+                        CacheFilenameParser.ParsedCacheFilename parsed =
+                                CacheFilenameParser.parse(tmp ? filename.substring(6) : filename);
+                        if (parsed != null) {
+                            VideoDescriptor vd = parsed.dmc
+                                    ? VideoDescriptor.newDmc(parsed.id, parsed.postfix, parsed.low,
+                                            parsed.videoMode, parsed.videoBitrate, parsed.audioBitrate,
+                                            parsed.srcId)
+                                    : VideoDescriptor.newClassic(parsed.id, parsed.postfix, parsed.low);
+                            if (depth == 1 && tmp) {
+                                video2Tmp.put(vd, file);
+                                Logger.debug("partial cache found: "
+                                        + videoDescriptorToPrefixString(vd, true) + " => "
+                                        + file.getPath());
+                                registerVideoDescriptorForInit(vd);
+                            } else {
+                                recordCompletedCache(vd, file, path, entrySize);
+                                snapshotEntries.add(new CacheIndexStore.CachedFileEntry(
+                                        filename, entrySize, parsed.dmc, parsed.id, parsed.postfix,
+                                        parsed.low, parsed.videoMode, parsed.videoBitrate,
+                                        parsed.audioBitrate, parsed.srcId));
+                            }
+                        } else if (tmp && filename.charAt(filename.length() - 1) == '_') {
+                            removeOrphanMapfileIfNeeded(file, filename);
+                        }
                     }
                 });
+
+                if (pendingProgress[0] > 0L) {
+                    StartupProgress.recordScannedEntries(pendingProgress[0]);
+                }
+
+                long snapshotMtime = dir.lastModified();
+                if (snapshotMtime <= 0L) {
+                    snapshotMtime = liveMtime;
+                }
+                newSnapshots.put(dirKey, new CacheIndexStore.DirSnapshot(
+                        dirKey, snapshotMtime, hasTmpOrKulow[0],
+                        subDirNames, dotFolders, snapshotEntries));
             }
         }
     }
 
+    private static void removeOrphanMapfileIfNeeded(File file, String filename) {
+        // WORKAROUND: remove orphan mapfiles
+        Matcher m = MAP_FILE_PATTERN.matcher(filename);
+        if (m.matches()) {
+            String suffix = null;
+            String mapsuffix = filename.substring(filename.length() - 4);
+            switch (mapsuffix) {
+            case ".fl_":
+                suffix = Cache.FLV; break;
+            case ".mp_":
+                suffix = Cache.MP4; break;
+            case ".sw_":
+                suffix = Cache.SWF; break;
+            }
+            if (suffix != null) {
+                String nltmpFilename = filename.substring(0, filename.length() - 4) + suffix;
+                if (!new File(file.getParentFile(), nltmpFilename).exists()) {
+                    Logger.info("*** Removing orphan mapfile: " + file.getPath());
+                    file.delete();
+                }
+            }
+        }
+    }
     // .folderファイルをパースしてディレクトリならFileオブジェクトを返す
     private static File parseFolderFile(File folderFile) {
         BufferedReader br = null;
@@ -702,6 +910,9 @@ public class CacheManager {
 
     private static File fixKuLow(File file) {
         String filename = file.getName();
+        if (!CacheFilenameParser.mightBeKuLow(filename)) {
+            return file;
+        }
         Matcher m = DMC_CACHE_FILE_PATTERN.matcher(filename);
         if (!m.matches()) {
             return file;
@@ -1012,6 +1223,16 @@ public class CacheManager {
         }
     }
 
+    /**
+     * Lock-free descriptor registration used exclusively during {@link #init()},
+     * while {@code video2FileLock.writeLock()} prevents concurrent removals.
+     */
+    private static void registerVideoDescriptorForInit(VideoDescriptor video) {
+        id2Videos.computeIfAbsent(video.getId(), k -> new ConcurrentSkipListSet<>())
+                .add(video);
+        video2Video.put(video, video);
+    }
+
     protected static void unregisterVideoDescriptorIfUnused(VideoDescriptor video) {
         Set<VideoDescriptor> videos = id2Videos.get(video.getId());
         if (videos == null) {
@@ -1114,22 +1335,15 @@ public class CacheManager {
 
     // ファイル名からVideoDescriptorを得る
     protected static VideoDescriptor getVideoDescriptorFromFilename(String filename) {
-        Matcher m = CACHE_FILE_PATTERN.matcher(filename);
-        if (m.find()) {
-            return VideoDescriptor.newClassic(m.group(2), m.group(5), m.group(3).equals("low"));
+        CacheFilenameParser.ParsedCacheFilename parsed = CacheFilenameParser.parse(filename);
+        if (parsed == null) {
+            return null;
         }
-        m = DMC_CACHE_FILE_PATTERN.matcher(filename);
-        if (m.find()) {
-            try {
-                int videoBitrate = m.group(5) != null ? Integer.parseInt(m.group(5)) : 0;
-                int audioBitrate = Integer.parseInt(m.group(6));
-                return VideoDescriptor.newDmc(m.group(2), m.group(9), m.group(3).equals("low"),
-                        m.group(4), videoBitrate, audioBitrate, m.group(7));
-            } catch (NumberFormatException e) {
-                return null;
-            }
+        if (parsed.dmc) {
+            return VideoDescriptor.newDmc(parsed.id, parsed.postfix, parsed.low,
+                    parsed.videoMode, parsed.videoBitrate, parsed.audioBitrate, parsed.srcId);
         }
-        return null;
+        return VideoDescriptor.newClassic(parsed.id, parsed.postfix, parsed.low);
     }
 
     // ファイル名からタイトルを得る

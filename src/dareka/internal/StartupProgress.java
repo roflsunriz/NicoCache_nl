@@ -29,7 +29,14 @@ public final class StartupProgress {
     }
 
     public static void recordScannedEntry() {
-        SCANNED_ENTRIES.incrementAndGet();
+        recordScannedEntries(1L);
+    }
+
+    public static void recordScannedEntries(long delta) {
+        if (delta <= 0L) {
+            return;
+        }
+        SCANNED_ENTRIES.addAndGet(delta);
         SEQUENCE.incrementAndGet();
         UPDATED_AT_MILLIS.set(System.currentTimeMillis());
     }

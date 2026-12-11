@@ -1,5 +1,10 @@
 # 検証手順
 
+## v1.9.13: Lean 4 形式検証と大規模キャッシュ読み取り高速化（2026-12-11）
+
+- Lean 4.36.0（ormal/cache-reader/）で CacheReader.FilenameParser・CacheReader.TotalSize・CacheReader.IncrementalIndex の3モジュールを形式化し、lake build（全10ジョブ、エラー・警告・sorry なし）で単一パス解析の等価性、kulow 事前判定の健全性、ストリーミング合計サイズ更新の厳密性、CRC32 破損復旧、増分スキャン等価性、進捗バッチ集計の厳密性を証明した。
+- pwsh -NoProfile -File .\test-functional.ps1 -LibraryDirectory .\.test-work\build-dependencies で Java 11 互換コンパイル（-Xlint:all -Werror）、Extension ABI（970d26535d87bdd605a8b2d2a6d3426b5ee2aaca54579f92ce421aff240e93f8・1484項目・未許可変更0件）、同梱 Extension サンプル、新規 CacheReaderOptimizationUnitTest を含む全36件が合格した。100,000ファイル名解析ベンチマークは CacheFilenameParser が 23.8ms（従来正規表現 68.7ms、2.89x 高速化）を記録した。
+- pwsh -NoProfile -File .\test-launcher.ps1 および pwsh -NoProfile -File .\test-diagnostics.ps1 がすべて合格した。
 ## 2026-11-10: README本文と配布情報の整備
 
 - Git履歴の移動前後と現在のREADMEを比較し、移動案内・競合マーカー・新たなコードフェンス不整合が残っていないことを確認した。復元で追加された相対リンクの参照先とアンカーを確認した。

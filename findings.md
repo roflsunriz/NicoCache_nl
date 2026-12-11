@@ -118,7 +118,7 @@ NicoCache_nl は、ニコニコ動画向けのローカル HTTP/HTTPS プロキ�
   診断アプリの`CoreProbe`も`control.ok && "starting".equals(coreState)`を`STARTING`として扱い、
   初期化中のプロキシー未待受を`PROXY_UNRESPONSIVE`と誤検知しない。`CacheManager.init()`では
   `Files.find()`で得た`BasicFileAttributes`を再利用し、重複`isDirectory()`と起動時直列`file.length()`を
-  避ける（2026-12-11確認）。
+  避ける（2026-12-11確認）。さらに v1.9.13 で `formal/cache-reader/` の Lean 4 証明に基づき、ディレクトリ単位の永続インデックス `data/cache-index-v1.bin`（CRC32 検証・破損時フルスキャン復旧・`-Dnicocache.disableCacheIndex=true` で無効化可）、単一パス解析 `CacheFilenameParser`、O(1) メモリー走査 `FastDirectoryScanner`、`LongAdder` によるストリーミングサイズ集計、256件単位の `StartupProgress` バッチ更新を導入した（2026-12-11確認）。
 - ローカルE2Eの裸LF拒否が200応答になる場合は、送受信バイトも照合する。
   2026-10-03の統合検証では、独立ループバックへの75バイトのLF要求が受信側で
   78バイトのCRLF要求へ変換された。同じ生成クラスへの直接入力は拒否したため、

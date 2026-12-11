@@ -1,10 +1,9 @@
 package dareka.processor.impl;
 
 import dareka.common.Logger;
+import dareka.internal.CacheFilenameParser;
 
 import java.util.Objects;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 // - キャッシュファイル名に設定する情報と、キャッシュファイル名から得られる情報
 //   を管理する(前者は本当か？).
@@ -48,42 +47,26 @@ public class VideoDescriptor implements Comparable<VideoDescriptor> {
     // - "-mid"はdms(domand)に付く場合がある. 現時点ではこれが最高画質である場合
     //   しか確認できていない. そうではない動画が存在した場合は、品質比較処理を
     //   拡張しなければならない.
-    private static final Pattern VIDEO_MODE_PATTERN = Pattern.compile("(\\d++)p?(_low|-lowest|-mid)?");
-
     private VideoDescriptor(String id, String postfix, boolean dmc, boolean low,
             String videoMode, int videoBitrate, int audioBitrate, String srcId) {
         this.id = id;
-        this.type = id.substring(0, 2);
+        this.type = CacheFilenameParser.canonicalType(id.substring(0, 2));
         this.idNumber = id.substring(2);
-        this.postfix = postfix;
+        this.postfix = CacheFilenameParser.canonicalPostfix(postfix);
         this.dmc = dmc;
         this.low = low;
         if (dmc) {
-            this.dir = Cache.HLS.equals(postfix);
-            this.videoMode = videoMode;
-            Matcher m = VIDEO_MODE_PATTERN.matcher(videoMode);
-            if (m.matches()) {
-                this.height = Integer.parseInt(m.group(1));
-                if (m.group(2) == null) {
-                    this.dmcLow = false;
-                }
-                else if (m.group(2).equals("_low") || m.group(2).equals("-lowest")) {
-                    this.dmcLow = true;
-                }
-                else if (m.group(2).equals("-mid")) {
-                    this.dmcLow = false;
-                }
-                else {
-                    this.dmcLow = false;
-                    Logger.info("unknown sub video mode: " + m.group(2));
-                };
-            } else {
-                this.height = 0;
-                this.dmcLow = false;
-            }
+            this.dir = Cache.HLS.equals(this.postfix);
+            this.videoMode = CacheFilenameParser.canonicalVideoMode(videoMode);
+            CacheFilenameParser.ParsedVideoMode parsedMode =
+                    CacheFilenameParser.parseVideoMode(this.videoMode);
+            this.height = parsedMode.height;
+            this.dmcLow = parsedMode.dmcLow;
             this.videoBitrate = videoBitrate;
             this.audioBitrate = audioBitrate;
-            this.shortenSrcId = srcId.substring(0, Math.min(srcId.length(), 8));
+            this.shortenSrcId = srcId.isEmpty()
+                    ? ""
+                    : srcId.substring(0, Math.min(srcId.length(), 8));
         } else {
             this.dir = false;
             this.videoMode = null;
