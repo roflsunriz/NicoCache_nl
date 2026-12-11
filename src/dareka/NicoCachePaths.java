@@ -187,8 +187,27 @@ final class NicoCachePaths {
         return userPath(relativePath).toFile();
     }
 
+    static Path resolveConfigFile(Path appDirectory) {
+        Path normalizedApp = appDirectory.toAbsolutePath().normalize();
+        Path appConfig = normalizedApp.resolve("config.properties");
+        if (Files.exists(appConfig) || isDirectoryWritable(normalizedApp)) {
+            return appConfig;
+        }
+        return PlatformSupport.defaultConfigRoot(PlatformSupport.current())
+                .resolve("config.properties")
+                .toAbsolutePath().normalize();
+    }
+
+    private static boolean isDirectoryWritable(Path directory) {
+        try {
+            return Files.isDirectory(directory) && Files.isWritable(directory);
+        } catch (RuntimeException error) {
+            return false;
+        }
+    }
+
     static File configFile() {
-        return applicationFile("config.properties");
+        return resolveConfigFile(applicationRoot()).toFile();
     }
 
     static File legacyConfigFile() {
@@ -208,7 +227,10 @@ final class NicoCachePaths {
     }
 
     static File debugLogFile() {
-        return applicationFile("debug.log");
+        Path appRoot = applicationRoot();
+        return isDirectoryWritable(appRoot)
+                ? applicationFile("debug.log")
+                : userFile("debug.log");
     }
 
     static File proxyPacFile() {

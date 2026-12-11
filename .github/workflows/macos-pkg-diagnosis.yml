@@ -125,8 +125,12 @@ jobs:
         run: |
           $appDir = '/Applications/NicoCache_nl'
           $plist = Join-Path $HOME 'Library/LaunchAgents/jp.nicocache.NicoCache_nl.plist'
+          $userConfig = Join-Path $HOME 'Library/Application Support/NicoCache_nl/config.properties'
           if (Test-Path -LiteralPath $plist) {
             Remove-Item -LiteralPath $plist -Force
+          }
+          if (Test-Path -LiteralPath $userConfig) {
+            Remove-Item -LiteralPath $userConfig -Force
           }
           if (Test-Path -LiteralPath $appDir) {
             & sudo rm -rf $appDir

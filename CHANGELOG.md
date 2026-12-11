@@ -17,6 +17,12 @@
 - GitHub Actions 上で macOS `.pkg` インストールおよびヘッドレス初回セットアップを再現検証する
   手動ワークフロー（`.github/workflows/macos-pkg-diagnosis.yml`）を追加した。
 
+### Fixed
+
+- macOS の `.pkg`（`/Applications/NicoCache_nl`）などアプリケーションディレクトリーへ一般ユーザーが
+  書き込めない環境で初回セットアップを実行すると、`config.properties.setup.tmp` の作成が権限エラーで
+  失敗する問題を修正し、ユーザー設定ディレクトリーへフォールバックするようにした。
+
 ## [1.9.10] - 2026-12-09
 
 ### Changed

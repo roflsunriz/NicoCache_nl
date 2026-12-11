@@ -29,7 +29,7 @@ final class FirstRunSetup {
         Path normalizedApp = appDirectory.toAbsolutePath().normalize();
         Path normalizedData =
                 options.getUserDataRoot().toAbsolutePath().normalize();
-        if (Files.exists(normalizedApp.resolve("config.properties"))) {
+        if (Files.exists(NicoCachePaths.resolveConfigFile(normalizedApp))) {
             System.out.println("初回セットアップは既に完了しています。");
             return 0;
         }
@@ -55,7 +55,7 @@ final class FirstRunSetup {
             return false;
         }
         Path normalizedApp = appDirectory.toAbsolutePath().normalize();
-        return !Files.exists(normalizedApp.resolve("config.properties"))
+        return !Files.exists(NicoCachePaths.resolveConfigFile(normalizedApp))
                 && Files.isRegularFile(
                         normalizedApp.resolve("config.properties.default"));
     }

@@ -106,6 +106,35 @@ final class PlatformSupport {
         }
     }
 
+    static Path defaultConfigRoot(Kind kind) {
+        Path home = userHome();
+        switch (kind) {
+        case MACOS:
+            return home.resolve("Library")
+                    .resolve("Application Support")
+                    .resolve("NicoCache_nl")
+                    .toAbsolutePath().normalize();
+        case LINUX:
+            String xdgConfigHome = System.getenv("XDG_CONFIG_HOME");
+            Path configHome = xdgConfigHome == null || xdgConfigHome.isBlank()
+                    ? home.resolve(".config")
+                    : Path.of(xdgConfigHome);
+            return configHome.resolve("NicoCache_nl")
+                    .toAbsolutePath().normalize();
+        case WINDOWS:
+            String localAppData = System.getenv("LOCALAPPDATA");
+            Path base = localAppData == null || localAppData.isBlank()
+                    ? home
+                    : Path.of(localAppData);
+            return base.resolve("NicoCache_nl")
+                    .toAbsolutePath().normalize();
+        case OTHER:
+        default:
+            return home.resolve("NicoCache_nl")
+                    .toAbsolutePath().normalize();
+        }
+    }
+
     static Path userHome() {
         String value = System.getProperty("user.home", "");
         return value.isBlank()

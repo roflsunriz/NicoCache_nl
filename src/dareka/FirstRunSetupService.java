@@ -191,7 +191,7 @@ final class FirstRunSetupService {
 
         private void createConfig(SetupOptions options) throws IOException {
             Path source = appDirectory.resolve("config.properties.default");
-            Path target = appDirectory.resolve("config.properties");
+            Path target = NicoCachePaths.resolveConfigFile(appDirectory);
             if (Files.exists(target)) {
                 throw new IOException("設定ファイルが既に存在します: " + target);
             }
@@ -199,13 +199,14 @@ final class FirstRunSetupService {
                 throw new IOException("既定設定がありません: " + source);
             }
 
+            Files.createDirectories(target.getParent());
             Path temporary = target.resolveSibling(
                     target.getFileName() + ".setup.tmp");
             try {
                 Files.copy(
                         source,
                         temporary,
-                        StandardCopyOption.COPY_ATTRIBUTES);
+                        StandardCopyOption.REPLACE_EXISTING);
                 String option = System.lineSeparator()
                         + "userDataRoot="
                         + escapePropertyValue(
@@ -246,6 +247,7 @@ final class FirstRunSetupService {
             if (Files.exists(target)) {
                 return;
             }
+            Files.createDirectories(target.getParent());
             Path temporary = target.resolveSibling(
                     target.getFileName() + ".setup.tmp");
             try {
@@ -272,6 +274,7 @@ final class FirstRunSetupService {
             if (!Files.isRegularFile(source)) {
                 throw new IOException("コピー元ファイルがありません: " + source);
             }
+            Files.createDirectories(target.getParent());
             Files.createDirectories(target.getParent());
             Path temporary = target.resolveSibling(
                     target.getFileName() + ".setup.tmp");
