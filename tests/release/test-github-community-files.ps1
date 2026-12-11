@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param()
 
 Set-StrictMode -Version Latest
@@ -72,7 +72,7 @@ foreach ($required in @(
         'permissions: {}'
         'contents: read'
         'pull-requests: write'
-        'actions/labeler@bc32c493030cc908233048429a1f81da3057fbbc # v7.0.0 + security fixes'
+        'actions/labeler@e418da8824fe5e9edfa64aae6cd5648b895283c4 # v7.0.0 + security fixes'
         'sync-labels: true'
         'PRタイトルは type(scope): 要約 形式にしてください。'
     )) {
