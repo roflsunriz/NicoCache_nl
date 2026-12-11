@@ -200,8 +200,10 @@
     };
     const notification = () => document.querySelector("[data-lab-notification]");
     const account = () => document.querySelector("[data-lab-account-menu]");
+    const accountNavigation = () => document.querySelector("[data-lab-account-nav]");
     check(menu.dataset.ncnlMounted === "account", "公式アカウントナビに配置されていません");
-    check(menu.parentElement === document.body, "公式Reactの管理外へ配置されていません");
+    check(menu.parentElement === accountNavigation(), "公式アカウントナビに直接配置されていません");
+    check(menu.nextElementSibling === account(), "アカウントメニューの直前に配置されていません");
     check(isVisuallyBetween(menu, notification(), account()),
       "通知とアカウントメニューの間に表示されていません");
     check(menu.querySelectorAll('[role="menuitem"]').length === 5, "メニュー項目が5件ではありません");
@@ -213,8 +215,7 @@
     check(popover?.getAttribute("aria-hidden") === "true", "初期状態でメニューが閉じていません");
 
     const menuBeforeTimelineHover = menu;
-    const accountNavigation = document.querySelector("[data-lab-account-nav]");
-    accountNavigation?.querySelector("[data-lab-timeline]")
+    accountNavigation()?.querySelector("[data-lab-timeline]")
       ?.dispatchEvent(new MouseEvent("mouseenter"));
     await wait(160);
     const timelineAccountLink = document.querySelector(
@@ -336,7 +337,8 @@
     popover = menu?.querySelector(".ncnl-common-header-popover");
     check(document.querySelectorAll("#ncnl_common_header_menu").length === 1, "ヘッダー再描画後のメニュー数が不正です");
     check(menu?.dataset.ncnlMounted === "account", "ヘッダー再描画後に公式アカウントナビへ復帰しません");
-    check(menu?.parentElement === document.body, "ヘッダー再描画後に公式Reactの管理外へ復帰しません");
+    check(menu?.parentElement === accountNavigation(), "ヘッダー再描画後に公式アカウントナビへ復帰しません");
+    check(menu?.nextElementSibling === account(), "ヘッダー再描画後にアカウントメニューの直前へ復帰しません");
     check(isVisuallyBetween(menu, notification(), account()),
       "ヘッダー再描画後に通知とアカウントメニューの間へ復帰しません");
     menu?.dispatchEvent(new MouseEvent("mouseenter"));

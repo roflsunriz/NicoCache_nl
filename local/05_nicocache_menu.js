@@ -1,4 +1,4 @@
-// - 2024-09-06, 2026-08-11, 2026-08-14, 2026-08-29, 2026-08-30.
+// - 2024-09-06, 2026-08-11, 2026-08-14, 2026-08-29, 2026-08-30, 2026-12-12.
 // - 現行ページの公式コモンヘッダーにNicoCache専用メニューを追加する.
 // - CommonHeaderの生成クラスには依存せず、意味のあるルートと公式リンクから挿入先を求める.
 
@@ -15,6 +15,8 @@
   var watchListenerInitialized = false;
   var mountedAccountItem = null;
   var positionFrame = 0;
+  var headerSynchronizationScheduled = false;
+  var headerSynchronizationFallback = null;
 
   var getVideoId = function() {
     var match = window.location.pathname.match(/^\/watch\/([a-z]{2}\d+)(?:\/|$)/i);
@@ -618,15 +620,35 @@
     return true;
   };
 
-  var headerObserver = new MutationObserver(function() {
+  var synchronizeHeaderAfterMutation = function() {
+    if (!headerSynchronizationScheduled) return;
+    headerSynchronizationScheduled = false;
+    if (headerSynchronizationFallback !== null) {
+      clearTimeout(headerSynchronizationFallback);
+      headerSynchronizationFallback = null;
+    }
     var commonHeader = findCommonHeader();
     var container = document.getElementById(containerId);
     var placement = commonHeader && findPlacement(commonHeader);
     ensureWatchListener();
     synchronizeLinks();
+    if (!commonHeader) return;
     if (!isPlacementCurrent(container, placement)) initialize();
     else if (placement && placement.mounted === "account") scheduleAccountMenuPosition();
-  });
+  };
+
+  // SPAの1回の描画は多数のchildList通知を発生させる。通知ごとにCommonHeaderの
+  // 全リンクを探索せず、次の描画フレームで最後のDOM状態だけを1回同期する。
+  // バックグラウンドタブなどでrequestAnimationFrameが停止しても、同期自体が
+  // 永久に遅延しないよう同じ処理を64ms後に一度だけ実行する。
+  var scheduleHeaderSynchronization = function() {
+    if (headerSynchronizationScheduled) return;
+    headerSynchronizationScheduled = true;
+    requestAnimationFrame(synchronizeHeaderAfterMutation);
+    headerSynchronizationFallback = setTimeout(synchronizeHeaderAfterMutation, 64);
+  };
+
+  var headerObserver = new MutationObserver(scheduleHeaderSynchronization);
   headerObserver.observe(document.documentElement || document, {
     childList: true,
     subtree: true,

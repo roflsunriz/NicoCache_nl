@@ -20,6 +20,19 @@ node --test .\tests\local\nllib-watch.test.js
 .\nlFilters\tools\nlfilter-lab\nlfilter-lab.ps1 test
 ```
 
+### local/nlFiltersのLean形式性能監査
+
+`local/`・`nlFilters/`の変更では、先にLeanモデルの監査結果から対象となる性能経路を
+特定し、実装後に同じモデルと実行時テストで確認します。
+
+```powershell
+Push-Location .\formal\local-nlfilters-perf
+lake build
+lake exe localNlFiltersPerfAudit
+.\verify-source-manifest.ps1
+Pop-Location
+```
+
 ## GitHub Actions とリリース
 
 具体的な手順・構成・知見は [findings.md](<findings.md#update-3>) に移動しました。着手前に該当条件を確認してください。

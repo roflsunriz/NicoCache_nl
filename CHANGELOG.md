@@ -4,6 +4,27 @@
 旧形式の履歴は `documents/archive/ChangeLog.txt` と
 `documents/archive/変更点.txt` に保存している。
 
+## [Unreleased]
+
+## [1.9.16] - 2026-12-12
+
+### Added
+
+- Git管理対象の`local/`・`nlFilters/`全56ファイルを役割別に網羅するLean 4性能モデル
+  `formal/local-nlfilters-perf/`を追加しました。マニフェスト照合、最大コスト経路の機械選択、
+  CommonHeader同期の状態機械証明をリリース前検証に含めます。
+
+### Changed
+
+- SPA描画時の多数のDOM変更で、CommonHeader全体を通知ごとに再探索していた処理を1回の描画同期へ
+  合流しました。描画フレームが停止している場合も64ms後に一度だけ同期するため、ヘッダー再描画後の
+  メニュー復帰を待ち続けません。
+
+### Fixed
+
+- nlFilter LabのCommonHeaderプローブを、現在の「通知とアカウント項目の間へ直接配置する」実装契約と
+  一致させました。更新済み本体パーサーのソース・JAR基準も、構文・実行オラクル照合後に同期しました。
+
 ## [1.9.15] - 2026-12-12
 
 ### Changed

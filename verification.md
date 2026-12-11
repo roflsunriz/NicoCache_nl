@@ -1,5 +1,12 @@
 # 検証手順
 
+## v1.9.16: local/nlFilters全体のLean性能監査とCommonHeader再走査抑止（2026-12-12）
+
+- Lean 4.36.0の新規プロジェクト formal/local-nlfilters-perf/ で、Git管理対象の local/・nlFilters/ 全56ファイルを役割とコスト経路へ対応付けた。lake build（12ジョブ、エラー・警告・sorryなし）、lake exe localNlFiltersPerfAudit、verify-source-manifest.ps1 を実行し、修正前モデルが common-header-global-mutation-rescan を最大経路として機械選択すること（1,000通知・24リンクで25,000 units）と、1描画バーストで25 units、60フレームの保守的上限で1,500 unitsへ低減する状態機械の証明を確認した。既存 formal/cache-reader/（12ジョブ）と formal/nicocache-perf/（18ジョブ）も合格した。
+- node --test .\tests\local\*.test.js は36件、node .\nlFilters\tools\nlfilter-lab\tests\cache-display-performance.test.js . はCommonHeaderの1,000通知合流、64msフォールバック、遅延フレームの重複抑止を含めて合格した。nlfilter-lab.ps1 compatibility --json と check --json で、本体ソース・実JAR・8フィルター40ルールの構文オラクルがすべて matched、nlfilter-lab.ps1 test は35件合格した。
+- headless Chromeのwatch fixture（DMC、SPA追加、--cache-menu-probe）で、初期配置、キーボード操作、全画面表示、SPA動画切替、ヘッダー再描画後の復帰を確認した。result.json は status=passed、コンソールエラー0件で、スクリーンショット・最終DOM・ネットワーク相当のLab結果を nlFilters/.cache/nlfilter-lab/headless/watch-dmc-commonheader/ へ保存した。
+- 依存ロック更新確認ではBouncy Castle 1.87ほかの更新なし、test-dependency-lock.ps1 と test-dependency-update.ps1 が合格し、GitHub Dependabotのopen alertは0件だった。Temurin 25による正規ビルドで5つの配布JARを再生成し、check-release-version.ps1 -ReleaseTag v1.9.16 -JarPath .\NicoCache_nl.jar が合格した。test-functional.ps1 は37件、test-launcher.ps1 と test-diagnostics.ps1 はすべて合格した。
+
 ## v1.9.15: NicoCache_nl 全体の Lean 4 形式化によるパフォーマンスボトルネック機械発見と修正（2026-12-12）
 
 - Lean 4.36.0（`formal/nicocache-perf/`）で全 6 サブシステム（`NetworkHttp`・`RewriterJson`・`CmafStreaming`・`CacheApiSearch`・`GuiLogWebSocket`・`ThumbCommentUtil`）および統合モデル `WholeSystem` を形式化し、`lake build`（全 18 ジョブ、エラー 0・警告 0・`sorry` 0）で計 15 件の主要ボトルネック発見定理、10 倍以上の厳密優越定理、および `TunnelDirState`・`SegTracker`・`hysteresisKeepLimit`・`shouldNotify` の代数的正当性を機械証明した。既存 `formal/cache-reader/` も `lake build`（全 12 ジョブ）合格を確認した。

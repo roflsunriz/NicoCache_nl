@@ -1,0 +1,6 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages": [],
+ "name": "«local-nlfilters-perf»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

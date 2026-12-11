@@ -26,7 +26,7 @@ public class Main {
     // "NicoCache_nl+150304mod+231111mod (eR) (based on NicoCache v0.45)"
 
     // public so that external tools can read.
-    public static final String VER_STRING = "NicoCache_nl version 2026-12-12 (v1.9.15)";
+    public static final String VER_STRING = "NicoCache_nl version 2026-12-12 (v1.9.16)";
 
     // accessor for avoiding static link
     public static String getVersion() {

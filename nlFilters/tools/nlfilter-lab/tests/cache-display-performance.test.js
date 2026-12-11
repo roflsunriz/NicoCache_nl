@@ -159,6 +159,85 @@ function testBadgeMutationDoesNotReenterAnchorHooks() {
   assert.equal(hookCalls, 1, "バッジ自身のMutationをリンク処理へ戻さない");
 }
 
+function testCommonHeaderMutationBurstIsFrameCoalesced() {
+  const observers = [];
+  const animationFrames = [];
+  const timers = new Map();
+  let nextTimerId = 1;
+  let commonHeaderQueries = 0;
+
+  class FakeMutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+      observers.push(this);
+    }
+
+    observe() {
+    }
+  }
+
+  global.MutationObserver = FakeMutationObserver;
+  global.requestAnimationFrame = (callback) => {
+    animationFrames.push(callback);
+    return animationFrames.length;
+  };
+  global.setTimeout = (callback) => {
+    const timerId = nextTimerId++;
+    timers.set(timerId, callback);
+    return timerId;
+  };
+  global.clearTimeout = (timerId) => {
+    timers.delete(timerId);
+  };
+  global.document = {
+    readyState: "complete",
+    documentElement: {},
+    body: {},
+    querySelector() {
+      commonHeaderQueries++;
+      return null;
+    },
+    getElementById() {
+      return null;
+    },
+    addEventListener() {
+    },
+  };
+  global.window = {
+    location: {
+      href: "https://www.nicovideo.jp/",
+      hostname: "www.nicovideo.jp",
+      pathname: "/",
+    },
+    addEventListener() {
+    },
+  };
+  global.NicoCache_nl = undefined;
+
+  loadScript("local/05_nicocache_menu.js");
+  assert.equal(observers.length, 1, "CommonHeader監視を開始する");
+  commonHeaderQueries = 0;
+
+  for (let index = 0; index < 1000; index++) {
+    observers[0].callback([{type: "childList", addedNodes: []}]);
+  }
+  assert.equal(animationFrames.length, 1, "同一フレームのDOM通知を1回だけ予約する");
+  assert.equal(timers.size, 1, "フレーム停止時の復帰を1回だけ予約する");
+  assert.equal(commonHeaderQueries, 0, "フレーム実行前にCommonHeaderを再探索しない");
+
+  animationFrames.shift()();
+  assert.equal(commonHeaderQueries, 1, "予約したフレームでCommonHeaderを1回だけ探索する");
+  assert.equal(timers.size, 0, "フレーム同期後は復帰タイマーを取り消す");
+
+  observers[0].callback([{type: "childList", addedNodes: []}]);
+  const fallback = timers.values().next().value;
+  fallback();
+  assert.equal(commonHeaderQueries, 2, "フレーム停止時は復帰タイマーで1回だけ探索する");
+  animationFrames.shift()();
+  assert.equal(commonHeaderQueries, 2, "遅延したフレームでは同期を重複しない");
+}
+
 testIdenticalBadgeUpdateIsNoOp();
 testBadgeMutationDoesNotReenterAnchorHooks();
-console.log("PASS キャッシュバッジの再描画・Mutation再入を抑止");
+testCommonHeaderMutationBurstIsFrameCoalesced();
+console.log("PASS キャッシュバッジの再描画・Mutation再入・CommonHeader再走査を抑止");
