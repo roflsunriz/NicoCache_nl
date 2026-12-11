@@ -75,7 +75,9 @@ public class WatchVars {
         if (content == null) {
             return null;
         }
-        if (content.length() <= 12 || content.matches("https?://.*")) {
+        if (content.length() <= 12
+                || ((content.startsWith("http://") || content.startsWith("https://"))
+                        && content.indexOf('\n') < 0)) {
             int pos = content.lastIndexOf('/');
             if (pos > 0) {
                 content = content.substring(pos + 1);

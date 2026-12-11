@@ -195,6 +195,7 @@ public class CacheManager {
                         _id2File.put(video.getId() + (video.isLow() ? "low" : ""), cacheFile);
                     }
                     File prev = video2File.put(video, cacheFile);
+                    statCache.remove(video);
                     if (prev == null && initialScanTotalSize >= 0L) {
                         initialScanTotalSize += cacheFile.isDirectory() ? 0L : cacheFile.length();
                     } else {
@@ -206,6 +207,7 @@ public class CacheManager {
                 return null;
             } else {
                 initialScanTotalSize = -1L;
+                statCache.remove(video);
                 video2dir.remove(video);
                 File result = video2File.remove(video);
                 unregisterVideoDescriptorIfUnused(video);
@@ -1361,6 +1363,7 @@ public class CacheManager {
         for (File file : video2File.values()) {
             sum += file.length();
         }
+        initialScanTotalSize = sum;
 
         return sum;
     }
@@ -1491,7 +1494,10 @@ public class CacheManager {
             }
         }
         if (path != null) {
-            path = path.replace(File.separatorChar, '/').replaceFirst("^/", "");
+            path = path.replace(File.separatorChar, '/');
+            if (path.startsWith("/")) {
+                path = path.substring(1);
+            }
             if (dirList.contains(path)) {
                 // dirListに含まれるなら、そちらのオブジェクトを返す
                 // id2pathに登録する場合に同一オブジェクトの方が省メモリ
@@ -1839,6 +1845,8 @@ public class CacheManager {
         private Set<String> playlistSegments = new HashSet<>();
         private Set<String> cachedSegments = new HashSet<>();
         private VideoDescriptor video = null;
+        private File tmpDir = null;
+        private long cachedSegmentBytes = 0L;
 
         // - マスタープレイリストが存在しない場合や、一つ以上のサブプレイリスト
         //   が存在しない場合にtrue.
@@ -1884,11 +1892,12 @@ public class CacheManager {
 
             HlsTmpSegments instance = new HlsTmpSegments();
             instance.video = video;
+            instance.tmpDir = dir;
             // ループ用.
             ArrayList<String> playlists = new ArrayList<>();
             instance.playlists.add("master.m3u8");
             playlists.add("master.m3u8");
-            URI dirURI = dir.toURI();
+            java.nio.file.Path dirPath = dir.toPath().normalize();
 
             // - instance.{playlists|playlistSegments|cachedSegments}を構築する.
             // - 上記master.m3u8をルートとしてその子達を辿っていく.
@@ -1921,7 +1930,7 @@ public class CacheManager {
                 for (String rawurl : urlList) {
                     File file = new File(playlistDir, rawurl);
                     // 個別キャッシュディレクトリからの相対パス.
-                    String path = dirURI.relativize(file.toURI()).toString();
+                    String path = dirPath.relativize(file.toPath().normalize()).toString().replace('\\', '/');
 
                     if (rawurl.contains("://") || rawurl.startsWith("/")) {
                         Logger.warning("キャッシュプレイリストに不明な表現があります"
@@ -1946,8 +1955,10 @@ public class CacheManager {
                         // fall through
                     };
                     instance.playlistSegments.add(path);
-                    if (file.exists()) {
-                        instance.cachedSegments.add(path);
+                    if (file.isFile()) {
+                        if (instance.cachedSegments.add(path)) {
+                            instance.cachedSegmentBytes += file.length();
+                        }
                     };
                 };
             };
@@ -2023,6 +2034,9 @@ public class CacheManager {
         }
 
         synchronized long getCachedSegmentBytes(File nltmpDir) {
+            if (nltmpDir != null && nltmpDir.equals(tmpDir)) {
+                return cachedSegmentBytes;
+            }
             return CacheManager.getCachedSegmentBytes(nltmpDir, cachedSegments);
         }
 
@@ -2068,7 +2082,12 @@ public class CacheManager {
                     Logger.info("--- 余計なファイル: " + segmentPath);
                 };
             };
-            cachedSegments.add(segmentPath);
+            if (cachedSegments.add(segmentPath) && tmpDir != null) {
+                File seg = new File(tmpDir, segmentPath);
+                if (seg.isFile()) {
+                    cachedSegmentBytes += seg.length();
+                }
+            }
             return isComplete();
         }
 
@@ -2093,7 +2112,12 @@ public class CacheManager {
                     Logger.info("--- 余計なファイル: " + segmentPath);
                 };
             };
-            cachedSegments.add(segmentPath);
+            if (cachedSegments.add(segmentPath) && tmpDir != null) {
+                File seg = new File(tmpDir, segmentPath);
+                if (seg.isFile()) {
+                    cachedSegmentBytes += seg.length();
+                }
+            }
         };
 
         public synchronized boolean isComplete() {
@@ -2307,6 +2331,16 @@ public class CacheManager {
      * @param sb JSONを書き込む文字列バッファ
      * @return JSONを書き込んだらtrue
      */
+    static long[] getOrComputeCacheStatsPair(VideoDescriptor video, File cacheFile) {
+        CacheStats stat = statCache.get(video);
+        if (stat == null && cacheFile != null && cacheFile.exists()) {
+            stat = new CacheStats(Cache.getFileSizeRecursively(cacheFile),
+                    cacheFile.lastModified() / 1000L);
+            statCache.put(video, stat);
+        }
+        return stat != null ? new long[] {stat.size, stat.timestamp} : null;
+    }
+
     public static boolean writeJSON(VideoDescriptor video, StringBuilder sb) {
         File cacheFile = video2File.get(video);
         if (cacheFile == null || !cacheFile.exists()) {
@@ -2340,15 +2374,16 @@ public class CacheManager {
         StringBuilder strBuf = new StringBuilder(video2File.size() * 100);
         strBuf.append("{\n");
         if (video2File.size() > 0) {
+            VideoDescriptor[] videos;
             video2FileLock.readLock().lock();
             try {
-                VideoDescriptor[] videos = video2File.keySet().toArray(new VideoDescriptor[0]);
-                Arrays.sort(videos);
-                for (VideoDescriptor video : videos) {
-                    if (writeJSON(video, strBuf)) strBuf.append(",\n");
-                }
+                videos = video2File.keySet().toArray(new VideoDescriptor[0]);
             } finally {
                 video2FileLock.readLock().unlock();
+            }
+            Arrays.sort(videos);
+            for (VideoDescriptor video : videos) {
+                if (writeJSON(video, strBuf)) strBuf.append(",\n");
             }
             int sblen = strBuf.length();
             strBuf.replace(sblen - 2, sblen, "\n}");

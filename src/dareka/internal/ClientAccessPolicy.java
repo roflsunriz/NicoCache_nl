@@ -45,6 +45,36 @@ public final class ClientAccessPolicy {
         return isAllowedAddressBytes(ip, allowFrom);
     }
 
+    private static final class CachedTokens {
+        final String allowFrom;
+        final String[] tokens;
+
+        CachedTokens(String allowFrom, String[] tokens) {
+            this.allowFrom = allowFrom;
+            this.tokens = tokens;
+        }
+    }
+
+    private static volatile CachedTokens cachedTokens;
+
+    private static String[] parseTokens(String allowFrom) {
+        CachedTokens cached = cachedTokens;
+        if (cached != null && allowFrom.equals(cached.allowFrom)) {
+            return cached.tokens;
+        }
+        String[] raw = allowFrom.split(",");
+        java.util.ArrayList<String> list = new java.util.ArrayList<>(raw.length);
+        for (String r : raw) {
+            String t = r.trim();
+            if (!t.isEmpty()) {
+                list.add(t);
+            }
+        }
+        String[] result = list.toArray(new String[0]);
+        cachedTokens = new CachedTokens(allowFrom, result);
+        return result;
+    }
+
     /**
      * 非ループバックの IP バイト列が {@code allowFrom} 設定値で許可されているか判定する。
      */
@@ -52,12 +82,7 @@ public final class ClientAccessPolicy {
         if (ip == null || allowFrom == null) {
             return false;
         }
-        String[] tokens = allowFrom.split(",");
-        for (String rawToken : tokens) {
-            String token = rawToken.trim();
-            if (token.isEmpty()) {
-                continue;
-            }
+        for (String token : parseTokens(allowFrom)) {
             if (matchesToken(ip, token)) {
                 return true;
             }

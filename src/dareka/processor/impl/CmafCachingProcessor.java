@@ -1805,11 +1805,10 @@ class ChunkListener implements TransferListener, Runnable {
         // この一時ファイルが有効であるのは現在のjava仮想マシンが動いている
         // 間だけ. smXXX[]_titleフォルダ下よりも共通の一時ファイルディレクト
         // リ(を作ってそこ)に置いた方がゴミが残りにくいだろう.
+        // この一時ファイルは復号完了・失敗・close時に明示削除される。
+        // deleteOnExit() は JVM の DeleteOnExitHook に永久蓄積してヒープリークするため使わない。
         this.decryptedFile = new File(this.tmpCacheDir, "tmpcmfD_" + filename);
-        this.decryptedFile.deleteOnExit(); // 期待しない.
-
         this.partFile = new File(this.tmpCacheDir, "tmpcmfP_" + filename);
-        this.partFile.deleteOnExit(); // 期待しない.
 
         this.needDecrypt = needDecrypt;
 
@@ -2178,8 +2177,9 @@ class ChunkListener implements TransferListener, Runnable {
         //   だけにdecrypterに入力した暗号文サイズを数える。
         int decrypterInputCounter = 0;
 
-        byte[] rawbuf = new byte[1024 * 4]; // 効率良さげなサイズ.
+        byte[] rawbuf = new byte[1024 * 64]; // 64 KiB バッファで read/write システムコールを16倍削減.
         ByteBuffer bytebuf = ByteBuffer.wrap(rawbuf);
+        byte[] outbuf = new byte[Math.max(rawbuf.length + 32, decrypter.getOutputSize(rawbuf.length))];
 
         try {
             partIStream = new FileInputStream(partFile);
@@ -2233,8 +2233,10 @@ class ChunkListener implements TransferListener, Runnable {
                 if (reads <= 0) {
                     break;
                 };
-                byte[] deced = decrypter.update(rawbuf, 0, (int)reads);
-                writeFully(decryptedChannel, ByteBuffer.wrap(deced));
+                int decLen = decrypter.update(rawbuf, 0, (int)reads, outbuf, 0);
+                if (decLen > 0) {
+                    writeFully(decryptedChannel, ByteBuffer.wrap(outbuf, 0, decLen));
+                }
 
                 decrypterInputCounter += (int)reads;
                 bytebuf.clear();
@@ -2242,7 +2244,7 @@ class ChunkListener implements TransferListener, Runnable {
             CloseUtil.close(partIChannel);
             CloseUtil.close(partIStream);
             partFile.delete();
-        } catch (IOException e) {
+        } catch (IOException | javax.crypto.ShortBufferException e) {
             error(e);
             close(true); // trueでpartファイルの削除もする.
             CloseUtil.close(partIChannel);
@@ -2504,10 +2506,9 @@ class ChunkListener implements TransferListener, Runnable {
 
     private void mightEndCache() {
 
-        // プレイリスト更新時に残る古いセグメント記録を捨て、実ファイルから
-        // 再構築してから完了通知する。これにより再読み込み待ちをなくす。
-        CmafCachingProcessor.rescanCachedSegments(movieInfo);
-
+        // HlsTmpSegments の再構築はプレイリスト書き込み時 (DomandCVIEntry.writeM3u8)
+        // および未知セグメント受信時 (HlsTmpSegments.addCachedSegment) に行う。
+        // 毎セグメントの無条件 rescan を排除し O(S^2) -> O(S) とする。
         // 必要に応じてこの先でcache storeされる.
         movieInfo.addCachedSegment(filenameRel);
 

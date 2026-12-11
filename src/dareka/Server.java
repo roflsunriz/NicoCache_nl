@@ -75,7 +75,9 @@ public class Server {
         return thread;
     });
     private final Set<ConnectionManager> liveWorkers =
-            Collections.synchronizedSet(new HashSet<>());
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Pattern> LITERAL_URL_PATTERNS =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private volatile boolean stopped = false;
 
     // they are able to be shared among threads.
@@ -371,7 +373,8 @@ public class Server {
         if (p == null) {
             String url = processor.getSupportedURLAsString();
             if (url != null) {
-                p = Pattern.compile(url, Pattern.LITERAL);
+                p = LITERAL_URL_PATTERNS.computeIfAbsent(
+                        url, key -> Pattern.compile(key, Pattern.LITERAL));
             }
         }
 

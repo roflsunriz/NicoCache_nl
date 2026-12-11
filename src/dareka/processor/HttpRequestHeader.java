@@ -126,7 +126,7 @@ public class HttpRequestHeader extends HttpHeader {
         String contentLength = contentLengths.isEmpty()
                 ? null : contentLengths.get(0);
         if (contentLength != null) {
-            if (!contentLength.matches("0|[1-9][0-9]*")) {
+            if (!isValidContentLengthDigits(contentLength)) {
                 throw new HttpIOException("invalid Content-Length");
             }
             try {
@@ -139,6 +139,27 @@ public class HttpRequestHeader extends HttpHeader {
             throw new HttpIOException(
                     "Transfer-Encoding requests are not supported");
         }
+    }
+
+    private static boolean isValidContentLengthDigits(String value) {
+        int len = value.length();
+        if (len == 0) {
+            return false;
+        }
+        char first = value.charAt(0);
+        if (len == 1) {
+            return first >= '0' && first <= '9';
+        }
+        if (first < '1' || first > '9') {
+            return false;
+        }
+        for (int i = 1; i < len; i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void validateHostHeader() throws HttpIOException {

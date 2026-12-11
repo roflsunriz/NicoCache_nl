@@ -168,6 +168,8 @@ public final class FunctionalTestMain {
                         ClientAccessPolicyUnitTest::run);
                 run("verified fast cache filename parser and incremental index",
                         CacheReaderOptimizationUnitTest::run);
+                run("whole-system Lean-verified performance optimizations",
+                        WholeSystemPerformanceOptimizationUnitTest::run);
                 run("proxy Basic authentication",
                         ProxyAuthenticatorUnitTest::run);
                 run("forward proxy GET/POST/HEAD and upstream status", this::testForwardProxy);

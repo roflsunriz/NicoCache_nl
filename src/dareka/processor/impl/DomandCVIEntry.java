@@ -1393,6 +1393,11 @@ public class DomandCVIEntry {
             catch (IOException e) {
                 Logger.info("Failed to write list: " + playlist.getPath());
             };
+            // プレイリスト更新時はキャッシュ済み HlsTmpSegments を無効化し、次回参照時に1回だけ再構築する.
+            if (cache != null) {
+                CacheManager.HlsTmpSegments.forget(cache.getVideoDescriptor());
+            }
+            setHlsTmpSegments(null);
         }
         catch (IOException e) {
             // - prepareTmpHlsDirectoryが失敗した.

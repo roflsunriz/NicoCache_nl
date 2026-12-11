@@ -1,5 +1,11 @@
 # 検証手順
 
+## v1.9.15: NicoCache_nl 全体の Lean 4 形式化によるパフォーマンスボトルネック機械発見と修正（2026-12-12）
+
+- Lean 4.36.0（`formal/nicocache-perf/`）で全 6 サブシステム（`NetworkHttp`・`RewriterJson`・`CmafStreaming`・`CacheApiSearch`・`GuiLogWebSocket`・`ThumbCommentUtil`）および統合モデル `WholeSystem` を形式化し、`lake build`（全 18 ジョブ、エラー 0・警告 0・`sorry` 0）で計 15 件の主要ボトルネック発見定理、10 倍以上の厳密優越定理、および `TunnelDirState`・`SegTracker`・`hysteresisKeepLimit`・`shouldNotify` の代数的正当性を機械証明した。既存 `formal/cache-reader/` も `lake build`（全 12 ジョブ）合格を確認した。
+- `pwsh -NoProfile -File .\test-functional.ps1 -LibraryDirectory .\.test-work\build-dependencies` で Java 11 互換コンパイル（`-Xlint:all -Werror`）、Extension ABI（`970d26535d87bdd605a8b2d2a6d3426b5ee2aaca54579f92ce421aff240e93f8`・1484 項目・未許可差分 0 件）、新規 `WholeSystemPerformanceOptimizationUnitTest` を含む全 37 件が合格した。
+- `pwsh -NoProfile -File .\test-api.ps1 -LibraryDirectory .\.test-work\build-dependencies`（全 4 件）、`pwsh -NoProfile -File .\test-launcher.ps1`、`pwsh -NoProfile -File .\test-diagnostics.ps1` がすべて合格した。
+
 ## v1.9.14: Lean 4 コストモデルによるボトルネック導出と省メモリー・ストリーミング再生（2026-12-11）
 
 - Lean 4.36.0（ormal/cache-reader/CacheReader/CostModel.lean）で 1.9.13 の 5000万件時コストモデルを形式化し、1913_exceeds_32GiB_at_50M・1913_double_buffers_index・1913_rehash_waste_at_50M によりボトルネックを導出、さらに 1.9.14 変換後の 1914_fits_under_17GiB_at_50M・1914_more_than_2x_heap_reduction・compactSet_insert_mem・compactSet_remove_mem を lake build（全12ジョブ、エラー・警告・sorry なし）で証明した。

@@ -27,7 +27,14 @@ final class GuiLogBatchCodec {
         if (events.size() > MAX_EVENTS) {
             throw new IOException("GUIログのバッチ件数が上限を超えています");
         }
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        int estimatedBytes = Integer.BYTES + 1 + Integer.BYTES;
+        for (GuiLogEvent event : events) {
+            estimatedBytes += encodedEventSize(event);
+            if (estimatedBytes > MAX_BATCH_BYTES) {
+                throw new IOException("GUIログのバッチサイズが上限を超えています");
+            }
+        }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(estimatedBytes);
         try (DataOutputStream output = new DataOutputStream(bytes)) {
             output.writeInt(MAGIC);
             output.writeByte(VERSION);
@@ -75,9 +82,30 @@ final class GuiLogBatchCodec {
 
     static int encodedEventSize(GuiLogEvent event) {
         return Integer.BYTES
-                + event.getChannel().getBytes(StandardCharsets.UTF_8).length
+                + utf8EncodedLength(event.getChannel())
                 + Integer.BYTES
-                + event.getMessage().getBytes(StandardCharsets.UTF_8).length;
+                + utf8EncodedLength(event.getMessage());
+    }
+
+    static int utf8EncodedLength(String value) {
+        int len = value.length();
+        int bytes = 0;
+        for (int i = 0; i < len; i++) {
+            char c = value.charAt(i);
+            if (c < 0x80) {
+                bytes += 1;
+            } else if (c < 0x800) {
+                bytes += 2;
+            } else if (Character.isHighSurrogate(c)
+                    && i + 1 < len
+                    && Character.isLowSurrogate(value.charAt(i + 1))) {
+                bytes += 4;
+                i++;
+            } else {
+                bytes += 3;
+            }
+        }
+        return bytes;
     }
 
     private static void writeString(DataOutputStream output, String value,

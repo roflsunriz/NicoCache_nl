@@ -101,7 +101,14 @@ public class RewriterProcessor implements Processor {
         String postString = null;
         ArrayList<Pair<Rewriter, Matcher>> postRW = null;
         if (HttpHeader.POST.equals(requestHeader.getMethod())) {
-            String postURI = uri.replaceFirst("^(https?)://", "$1://POST/");
+            String postURI;
+            if (uri.startsWith("https://")) {
+                postURI = "https://POST/" + uri.substring(8);
+            } else if (uri.startsWith("http://")) {
+                postURI = "http://POST/" + uri.substring(7);
+            } else {
+                postURI = uri;
+            }
             postRW = getMatchedRewriter(postURI);
             long contentLength = requestHeader.getContentLength();
             if (postRW.size() > 0 &&
@@ -145,7 +152,7 @@ public class RewriterProcessor implements Processor {
 
         // nlFilter拡張に対応するためEasyRewriterを自前で処理する
         ArrayList<EasyRewriter.UserFilter> userFilters = null;
-        if (rwSize > 0 && rewriters.get(rwSize - 1).first == easyRewriter) {
+        if (!rewriters.isEmpty() && rewriters.get(rwSize - 1).first == easyRewriter) {
             userFilters = easyRewriter.getMatchedUserFilter(
                     uri, requestHeader, responseHeader);
             if (userFilters.isEmpty()) {
@@ -157,7 +164,7 @@ public class RewriterProcessor implements Processor {
         // URLに.phpは一応書き換え対象
         // その他のマッチは外部に移動
         String contentType = responseHeader.getMessageHeader(HttpHeader.CONTENT_TYPE);
-        if (rwSize > 0 &&
+        if (!rewriters.isEmpty() &&
             (responseHeader.getStatusCode() == 200 ||
              responseHeader.getStatusCode() / 100 == 4 ||
              responseHeader.getStatusCode() / 100 == 5)
@@ -346,13 +353,14 @@ public class RewriterProcessor implements Processor {
             if (found && Charset.isSupported(m.group(1))) {
                 charset = m.group(1);
             } else if (contentType.startsWith("text/html")) {
-                original = new String(bcontent, "ISO-8859-1");
-                m = HTML_CHARSET_PATTERN.matcher(original);
+                int sniffLen = Math.min(bcontent.length, 4096);
+                String sniff = new String(bcontent, 0, sniffLen, java.nio.charset.StandardCharsets.ISO_8859_1);
+                m = HTML_CHARSET_PATTERN.matcher(sniff);
                 if (m.find() && Charset.isSupported(m.group(1))) {
                     charset = m.group(1);
                 }
-                if (!"ISO-8859-1".equalsIgnoreCase(charset)) {
-                    original = null;
+                if (sniffLen == bcontent.length && "ISO-8859-1".equalsIgnoreCase(charset)) {
+                    original = sniff;
                 }
             }
             if (!found && charset != null) {
@@ -522,11 +530,12 @@ public class RewriterProcessor implements Processor {
         if (responseHeader != null) {
             String enc = responseHeader.getMessageHeader(HttpHeader.CONTENT_ENCODING);
             if (enc != null) {
-                InputStream in = HttpUtil.getDecodedInputStream(bcontent, enc);
                 if (!HttpHeaderUtil.isSupportedEncoding(enc)) {
                     return null;
                 }
-                ByteArrayOutputStream bout = new ByteArrayOutputStream();
+                InputStream in = HttpUtil.getDecodedInputStream(bcontent, enc);
+                ByteArrayOutputStream bout = new ByteArrayOutputStream(
+                        Math.max(256, Math.min(bcontent.length * 2, 16 * 1024 * 1024)));
                 FileUtil.copy(in, bout);
                 bcontent = bout.toByteArray();
                 responseHeader.removeMessageHeader(HttpHeader.CONTENT_ENCODING);

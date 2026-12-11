@@ -28,7 +28,25 @@ public class TextUtil {
      * @return 文字列が動画IDの場合のみ true
      **/
     public static boolean isVideoId(String id) {
-        return id != null && VIDEO_ID_PATTERN.matcher(id).matches();
+        if (id == null) {
+            return false;
+        }
+        int len = id.length();
+        if (len < 3 || len > 11) {
+            return false;
+        }
+        char c0 = id.charAt(0);
+        char c1 = id.charAt(1);
+        if (c0 < 'a' || c0 > 'z' || c1 < 'a' || c1 > 'z') {
+            return false;
+        }
+        for (int i = 2; i < len; i++) {
+            char c = id.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -38,7 +56,20 @@ public class TextUtil {
      * @return 文字列がスレッドIDの場合のみ true
      */
     public static boolean isThreadId(String id) {
-        return id != null && THREAD_ID_PATTERN.matcher(id).matches();
+        if (id == null) {
+            return false;
+        }
+        int len = id.length();
+        if (len < 10) {
+            return false;
+        }
+        for (int i = 0; i < len; i++) {
+            char c = id.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -48,7 +79,18 @@ public class TextUtil {
      * @return 空白のみの文字列 or nullなら true
      */
     public static boolean isBlank(String content) {
-        return content == null || BLANK_PATTERN.matcher(content).matches();
+        if (content == null) {
+            return true;
+        }
+        int len = content.length();
+        for (int i = 0; i < len; i++) {
+            char c = content.charAt(i);
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\u000B'
+                    && c != '\f' && c != '\r' && c != '\u3000') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -93,17 +135,39 @@ public class TextUtil {
         if (content == null) {
             return null;
         }
-        StringBuilder sb = new StringBuilder(content.length() * 2);
-        char c;
-        for (int i = 0; i < content.length(); i++) {
-            switch (c = content.charAt(i)) {
-            case '&':  sb.append("&amp;" ); break;
-            case '<':  sb.append("&lt;"  ); break;
-            case '>':  sb.append("&gt;"  ); break;
-            case '"':  sb.append("&quot;"); break;
-            case '\'': sb.append("&#039;"); break;
-            default:   sb.append(c);
+        int len = content.length();
+        int first = -1;
+        for (int i = 0; i < len; i++) {
+            char c = content.charAt(i);
+            if (c == '&' || c == '<' || c == '>' || c == '"' || c == '\'') {
+                first = i;
+                break;
             }
+        }
+        if (first < 0) {
+            return content;
+        }
+        StringBuilder sb = new StringBuilder(len + 32);
+        sb.append(content, 0, first);
+        int last = first;
+        for (int i = first; i < len; i++) {
+            String esc;
+            switch (content.charAt(i)) {
+            case '&':  esc = "&amp;";  break;
+            case '<':  esc = "&lt;";   break;
+            case '>':  esc = "&gt;";   break;
+            case '"':  esc = "&quot;"; break;
+            case '\'': esc = "&#039;"; break;
+            default:   continue;
+            }
+            if (i > last) {
+                sb.append(content, last, i);
+            }
+            sb.append(esc);
+            last = i + 1;
+        }
+        if (last < len) {
+            sb.append(content, last, len);
         }
         return sb.toString();
     }
@@ -135,20 +199,81 @@ public class TextUtil {
         if (content == null) {
             return null;
         }
-        StringBuffer sb = new StringBuffer(content.length());
-        Matcher m = UNESCAPE_PATTERN.matcher(content);
-        String str, rep;
-        while (m.find()) {
-            if (unescapeMap.containsKey(str = m.group(1))) {
-                rep = i2s(unescapeMap.get(str));
-            } else if (str.startsWith("#")) {
-                rep = i2s(Integer.valueOf(m.group(2)));
-            } else {
-                rep = "$0";
-            }
-            m.appendReplacement(sb, rep);
+        int amp = content.indexOf('&');
+        if (amp < 0) {
+            return content;
         }
-        return m.appendTail(sb).toString();
+        int len = content.length();
+        StringBuilder sb = new StringBuilder(len);
+        int last = 0;
+        int pos = amp;
+        while (pos >= 0) {
+            int semi = content.indexOf(';', pos + 1);
+            if (semi < 0) {
+                break;
+            }
+            int nextAmp = content.indexOf('&', pos + 1);
+            if (nextAmp >= 0 && nextAmp < semi) {
+                pos = nextAmp;
+                continue;
+            }
+            int entityStart = pos + 1;
+            int entityLen = semi - entityStart;
+            int decoded = -1;
+            if (entityLen > 0) {
+                char first = content.charAt(entityStart);
+                if (first == '#') {
+                    if (entityLen > 1) {
+                        int num = 0;
+                        boolean valid = true;
+                        for (int k = entityStart + 1; k < semi; k++) {
+                            char d = content.charAt(k);
+                            if (d < '0' || d > '9') {
+                                valid = false;
+                                break;
+                            }
+                            num = num * 10 + (d - '0');
+                        }
+                        if (valid) {
+                            decoded = num;
+                        }
+                    }
+                } else if (entityLen == 2) {
+                    if (content.regionMatches(entityStart, "lt", 0, 2)) {
+                        decoded = '<';
+                    } else if (content.regionMatches(entityStart, "gt", 0, 2)) {
+                        decoded = '>';
+                    }
+                } else if (entityLen == 3) {
+                    if (content.regionMatches(entityStart, "amp", 0, 3)) {
+                        decoded = '&';
+                    }
+                } else if (entityLen == 4) {
+                    if (content.regionMatches(entityStart, "quot", 0, 4)) {
+                        decoded = '"';
+                    } else if (content.regionMatches(entityStart, "apos", 0, 4)) {
+                        decoded = '\'';
+                    }
+                }
+            }
+            if (decoded >= 0) {
+                if (pos > last) {
+                    sb.append(content, last, pos);
+                }
+                sb.append((char) decoded);
+                last = semi + 1;
+                pos = content.indexOf('&', last);
+            } else {
+                pos = nextAmp;
+            }
+        }
+        if (last == 0) {
+            return content;
+        }
+        if (last < len) {
+            sb.append(content, last, len);
+        }
+        return sb.toString();
     }
 
     /**
@@ -160,14 +285,62 @@ public class TextUtil {
      * @return 置換した文字列
      */
     public static String replaceER(String content) {
-        if (content == null) {
-            return null;
+        if (content == null || content.indexOf('&') < 0) {
+            return content;
         }
         return content.replace("&amp;" , "&" )
                       .replace("&lt;"  , "<" )
                       .replace("&gt;"  , ">" )
                       .replace("&quot;", "\"")
                       .replace("&apos;", "'" );
+    }
+
+    private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
+
+    /**
+     * 文字列に対して JSON 準拠のエスケープ処理を行い既存の {@link StringBuilder} へ追記する
+     */
+    private static void appendEscapedJSON(StringBuilder sb, String content) {
+        if (content == null) {
+            return;
+        }
+        int len = content.length();
+        int last = 0;
+        for (int i = 0; i < len; i++) {
+            char c = content.charAt(i);
+            if (c > 127) {
+                if (i > last) {
+                    sb.append(content, last, i);
+                }
+                sb.append("\\u")
+                  .append(HEX_DIGITS[(c >>> 12) & 0xF])
+                  .append(HEX_DIGITS[(c >>> 8) & 0xF])
+                  .append(HEX_DIGITS[(c >>> 4) & 0xF])
+                  .append(HEX_DIGITS[c & 0xF]);
+                last = i + 1;
+            } else {
+                String esc;
+                switch (c) {
+                case '/' : esc = "\\/";  break;
+                case '"' : esc = "\\\""; break;
+                case '\\': esc = "\\\\"; break;
+                case '\b': esc = "\\b";  break;
+                case '\f': esc = "\\f";  break;
+                case '\n': esc = "\\n";  break;
+                case '\r': esc = "\\r";  break;
+                case '\t': esc = "\\t";  break;
+                default  : continue;
+                }
+                if (i > last) {
+                    sb.append(content, last, i);
+                }
+                sb.append(esc);
+                last = i + 1;
+            }
+        }
+        if (last < len) {
+            sb.append(content, last, len);
+        }
     }
 
     /**
@@ -180,27 +353,29 @@ public class TextUtil {
         if (content == null) {
             return null;
         }
-        StringBuilder sb = new StringBuilder(content.length() * 6);
-        char c;
-        for (int i = 0; i < content.length(); i++) {
-            c = content.charAt(i);
-            if (c > 127) {
-                sb.append(String.format("\\u%04x", (int) c));
-            } else {
-                switch (c) {
-                case '/' : sb.append("\\/" ); break;
-                case '"' : sb.append("\\\""); break;
-                case '\\': sb.append("\\\\"); break;
-                case '\b': sb.append("\\b" ); break;
-                case '\f': sb.append("\\f" ); break;
-                case '\n': sb.append("\\n" ); break;
-                case '\r': sb.append("\\r" ); break;
-                case '\t': sb.append("\\t" ); break;
-                default  : sb.append(c);
-                }
+        int len = content.length();
+        boolean needsEscape = false;
+        for (int i = 0; i < len; i++) {
+            char c = content.charAt(i);
+            if (c > 127 || c == '/' || c == '"' || c == '\\'
+                    || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t') {
+                needsEscape = true;
+                break;
             }
         }
+        if (!needsEscape) {
+            return content;
+        }
+        StringBuilder sb = new StringBuilder(len + Math.min(len, 64));
+        appendEscapedJSON(sb, content);
         return sb.toString();
+    }
+
+    private static int hexVal(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
     }
 
     /**
@@ -213,29 +388,59 @@ public class TextUtil {
         if (content == null) {
             return null;
         }
-        StringBuilder sb = new StringBuilder(content);
-        char c; String s;
-        for (int i = 0; i < sb.length(); i++) {
-            if (sb.charAt(i) == '\\' && i + 1 < sb.length()) {
-                switch (c = sb.charAt(i + 1)) {
-                case 'b': s = "\b"; break;
-                case 'f': s = "\f"; break;
-                case 'n': s = "\n"; break;
-                case 'r': s = "\r"; break;
-                case 't': s = "\t"; break;
+        int slash = content.indexOf('\\');
+        if (slash < 0) {
+            return content;
+        }
+        int len = content.length();
+        StringBuilder sb = new StringBuilder(len);
+        int last = 0;
+        int i = slash;
+        while (i < len) {
+            if (content.charAt(i) == '\\' && i + 1 < len) {
+                if (i > last) {
+                    sb.append(content, last, i);
+                }
+                char next = content.charAt(i + 1);
+                switch (next) {
+                case 'b': sb.append('\b'); i += 2; last = i; continue;
+                case 'f': sb.append('\f'); i += 2; last = i; continue;
+                case 'n': sb.append('\n'); i += 2; last = i; continue;
+                case 'r': sb.append('\r'); i += 2; last = i; continue;
+                case 't': sb.append('\t'); i += 2; last = i; continue;
                 case 'u':
-                    if (i + 1 + 4 < sb.length()) {
-                        try {
-                            sb.replace(i, i + 2 + 4, new String(Character.toChars(Integer.parseInt(sb.substring(i + 2, i + 2 + 4), 16))));
-                        } catch (NumberFormatException nfe) {
+                    if (i + 5 < len) {
+                        int h0 = hexVal(content.charAt(i + 2));
+                        int h1 = hexVal(content.charAt(i + 3));
+                        int h2 = hexVal(content.charAt(i + 4));
+                        int h3 = hexVal(content.charAt(i + 5));
+                        if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
+                            sb.append((char) ((h0 << 12) | (h1 << 8) | (h2 << 4) | h3));
+                            i += 6;
+                            last = i;
                             continue;
                         }
                     }
+                    // Invalid or truncated unicode escape: keep backslash verbatim (matches prior behavior)
+                    sb.append('\\');
+                    i++;
+                    last = i;
                     continue;
-                default : s = String.valueOf(c);
+                default:
+                    sb.append(next);
+                    i += 2;
+                    last = i;
+                    continue;
                 }
-                sb.replace(i, i + 2, s);
             }
+            int nextSlash = content.indexOf('\\', i + 1);
+            if (nextSlash < 0) {
+                break;
+            }
+            i = nextSlash;
+        }
+        if (last < len) {
+            sb.append(content, last, len);
         }
         return sb.toString();
     }

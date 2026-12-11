@@ -8,10 +8,14 @@ import dareka.common.Pair;
 import dareka.common.Logger;
 
 public class NestMatcher extends JavaMatcher {
+	private static final Pattern DOLLAR_ZERO_PATTERN =
+			Pattern.compile("(?<!\\\\)(?:(?:\\\\\\\\)*)\\$0(?!\\d)");
 	CharSequence content;
 	Matcher t = null;
 	Matcher c = null;
 	Pattern conPattern = null;
+	private int[] startStack = new int[16];
+	private int[] endStack = new int[16];
 	
 	int last = 0, matchStart = 0;
 	
@@ -24,17 +28,24 @@ public class NestMatcher extends JavaMatcher {
 
 	@Override
 	public boolean find() {
-		Stack<Pair<Integer, Integer>> tag = new Stack<Pair<Integer, Integer>>();
+		int depth = 0;
 		while(t.find()) {
 			if (t.group(1) != null) {
 				// 開始タグ
-				tag.push(new Pair<Integer, Integer>(t.start(), t.end()));
+				if (depth == startStack.length) {
+					int newCap = startStack.length * 2;
+					startStack = java.util.Arrays.copyOf(startStack, newCap);
+					endStack = java.util.Arrays.copyOf(endStack, newCap);
+				}
+				startStack[depth] = t.start();
+				endStack[depth] = t.end();
+				depth++;
 			} else {
 				// 終了タグ
-				if (!tag.empty()) {
-					Pair<Integer, Integer> se = tag.pop();
-					matchStart = se.first;
-					c.region(se.second, t.start());
+				if (depth > 0) {
+					depth--;
+					matchStart = startStack[depth];
+					c.region(endStack[depth], t.start());
 					if (c.find()) {
 						t.region(t.end(), t.regionEnd());
 						return true;
@@ -58,7 +69,11 @@ public class NestMatcher extends JavaMatcher {
 		sb.append(content.subSequence(last, matchStart));
 // $0は特別なので先に置換
 // Replaceの特殊文字を2回エスケープする(今回ともう一度置換するため)
-		replacement = replacement.replaceAll("(?<!\\\\)(?:(?:\\\\\\\\)*)\\$0(?!\\d)", Matcher.quoteReplacement(Matcher.quoteReplacement(content.subSequence(matchStart, t.regionStart()).toString())));
+		if (replacement.indexOf("$0") >= 0) {
+			replacement = DOLLAR_ZERO_PATTERN.matcher(replacement).replaceAll(
+					Matcher.quoteReplacement(Matcher.quoteReplacement(
+							content.subSequence(matchStart, t.regionStart()).toString())));
+		}
 
 // そのままreplaceFirstすると、ページ全体が返ってくる
 // →マッチした部分のみを置換して取得するメソッドが無いので、
@@ -69,11 +84,15 @@ public class NestMatcher extends JavaMatcher {
 // "^$" などの境界条件を入れるといい
 		String rep = c.group();
 		Matcher m = conPattern.matcher(rep);
-		if (!m.matches()) {
+		if (m.find()) {
+			StringBuilder tmp = new StringBuilder(rep.length() + replacement.length());
+			m.appendReplacement(tmp, replacement);
+			m.appendTail(tmp);
+			sb.append(tmp);
+		} else {
 			Logger.info("$NEST matching Error.");
+			sb.append(rep);
 		}
-		rep = m.replaceFirst(replacement);
-		sb.append(rep);
 		last = t.regionStart();
 	}
 

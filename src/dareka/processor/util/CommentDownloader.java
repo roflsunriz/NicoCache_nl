@@ -581,7 +581,9 @@ public class CommentDownloader {
         InputStream in = null;
         try {
             in = getInputStream(commentFile);
-            ByteArrayOutputStream bout = new ByteArrayOutputStream();
+            long fileLen = commentFile.length();
+            int initCap = (fileLen > 0 && fileLen <= 1024 * 1024) ? (int) fileLen : 4096;
+            ByteArrayOutputStream bout = new ByteArrayOutputStream(initCap);
             if (FileUtil.copy(in, bout) <= 0) {
                 return null;
             }
@@ -621,37 +623,41 @@ public class CommentDownloader {
         File file; long time;
     }
 
+    private static final ThreadLocal<SimpleDateFormat> CC_COMPAT_PARSE_FORMAT =
+            ThreadLocal.withInitial(() -> new SimpleDateFormat("yyMMddHHmmss'z'"));
+
     private static CommentFile getLatestCommentFile(
             File dir, final String videoId, final String suffix) {
         if (dir == null) {
             dir = getCacheCommentDir();
         }
         CommentFile latest = new CommentFile();
-        File[] found = dir.listFiles((dir1, name) -> {
-            Matcher m = COMMENT_FILENAME_PATTERN.matcher(name);
-            return m.matches() && videoId.equals(m.group(1)) &&
-                    (suffix == null || suffix.equals(m.group(2)));
-        });
+        final String prefix = videoId + "_";
+        File[] found = dir.listFiles((dir1, name) -> name.startsWith(prefix));
         if (found == null || found.length == 0) {
             return latest;
         }
         for (File f : found) {
             Matcher m = COMMENT_FILENAME_PATTERN.matcher(f.getName());
-            if (m.matches()) {
-                String s = m.group(2); long t = 0L;
-                if (s.length() > 10) {
-                    try {
-                        t = new SimpleDateFormat(
-                                "yyMMddHHmmss'z'").parse(s).getTime() / 1000L;
-                    } catch (ParseException e) {
-                        Logger.error(e);
-                    }
-                } else {
-                    t = Long.parseLong(s);
+            if (!m.matches() || !videoId.equals(m.group(1))) {
+                continue;
+            }
+            String s = m.group(2);
+            if (suffix != null && !suffix.equals(s)) {
+                continue;
+            }
+            long t = 0L;
+            if (s.length() > 10) {
+                try {
+                    t = CC_COMPAT_PARSE_FORMAT.get().parse(s).getTime() / 1000L;
+                } catch (ParseException e) {
+                    Logger.error(e);
                 }
-                if (latest.time < t) {
-                    latest.time = t; latest.file = f;
-                }
+            } else {
+                t = Long.parseLong(s);
+            }
+            if (latest.time < t) {
+                latest.time = t; latest.file = f;
             }
         }
         return latest;

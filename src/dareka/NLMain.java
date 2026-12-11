@@ -261,7 +261,7 @@ public class NLMain {
     }
 
     static class ExtLoggerHandler extends DefaultLoggerHandler {
-        static BoundedLogFile writer;
+        static volatile BoundedLogFile writer;
 
         public ExtLoggerHandler() {
             if (writer == null
@@ -328,7 +328,9 @@ public class NLMain {
             super.debug(message);
             if (NLMain.isDebugMode()) {
                 String debugMes = "DEBUG: " + message;
-                writeLine(withTimestamp(debugMes));
+                if (writer != null) {
+                    writeLine(withTimestamp(debugMes));
+                }
                 GUILauncher.append(debugMes);
             }
         }
@@ -340,14 +342,18 @@ public class NLMain {
 
         protected void info(String message, boolean appendGUI) {
             super.info(message);
-            writeLine(withTimestamp(message));
+            if (writer != null) {
+                writeLine(withTimestamp(message));
+            }
             if (appendGUI) GUILauncher.append(message);
         }
 
         @Override
         public void warning(String message) {
             super.warning(message);
-            writeLine(withTimestamp(message));
+            if (writer != null) {
+                writeLine(withTimestamp(message));
+            }
             GUILauncher.append(message);
         }
 
@@ -356,10 +362,10 @@ public class NLMain {
             this.info(getStackTraceString(t));
         }
 
-        private static final SimpleDateFormat SDF =
-                new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+        private static final java.time.format.DateTimeFormatter TIMESTAMP_FORMATTER =
+                java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
         protected String withTimestamp(String message) {
-            return String.format("[%s] %s", SDF.format(new Date()), message);
+            return "[" + TIMESTAMP_FORMATTER.format(java.time.LocalDateTime.now()) + "] " + message;
         }
     }
 

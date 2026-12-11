@@ -79,7 +79,11 @@ public class SearchRewriter implements Rewriter {
             try {
                 Pattern queryPattern = Pattern.compile(query);
                 for (Map.Entry<VideoDescriptor, File> e : caches.entrySet()) {
-                    if (isMatch(queryPattern, e.getValue())) {
+                    String dir = CacheManager.video2dir.get(e.getKey());
+                    String path = dir != null
+                            ? (dir.isEmpty() ? e.getValue().getName() : dir + "/" + e.getValue().getName())
+                            : Cache.getPathFromFile(e.getValue());
+                    if (path != null && queryPattern.matcher(path).find()) {
                         matched.put(e.getKey(), e.getValue());
                     }
                 }

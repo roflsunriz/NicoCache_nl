@@ -245,8 +245,10 @@ public class ConnectionManager implements Runnable {
             // 参考: IEが余分なCRLFを送信することについて触れられ
             // ている公式の文書
             // http://support.microsoft.com/kb/823099/
-            while (browser.getInputStream().read() != -1) {
-                // no nothing
+            byte[] drainBuf = new byte[1024];
+            java.io.InputStream in = browser.getInputStream();
+            while (in.read(drainBuf) != -1) {
+                // do nothing
             }
         } catch (Exception e) {
             // IOExceptionのConnection reset系のエラーやCancelledKeyExceptionが

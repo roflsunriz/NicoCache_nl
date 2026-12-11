@@ -104,7 +104,10 @@ final class BoundedLogFile implements Closeable {
 
     private void trimFor(int requiredBytes) throws IOException {
         closeOutput();
-        int keepLimit = (int) Math.max(0, maxBytes - requiredBytes);
+        long targetKeep = requiredBytes > 0
+                ? Math.min(maxBytes - requiredBytes, (maxBytes * 3L) / 4L)
+                : maxBytes;
+        int keepLimit = (int) Math.max(0L, targetKeep);
         byte[] retained = readNewestCompleteLines(keepLimit);
         try (OutputStream replacement = Files.newOutputStream(
                 path,

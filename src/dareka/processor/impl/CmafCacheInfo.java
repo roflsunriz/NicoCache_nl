@@ -97,11 +97,20 @@ final class CmafCacheInfo {
         entry.put("legacyLow", booleanValue(video.isLow()));
 
         if (complete) {
-            entry.put("size", new JsonNumber(cache.length()));
-            entry.put("title", stringOrNull(cache.getTitle()));
+            File cacheFile = Cache.video2File_get(video);
+            long[] stats = cacheFile != null
+                    ? CacheManager.getOrComputeCacheStatsPair(video, cacheFile)
+                    : null;
+            long size = stats != null ? stats[0] : cache.length();
+            long ts = stats != null ? stats[1]
+                    : (cacheFile != null ? cacheFile.lastModified() / 1000L : 0L);
+            String filename = cacheFile != null ? cacheFile.getName() : cache.getCacheFileName();
+            String title = filename != null ? Cache.getTitleFromFilename(filename) : cache.getTitle();
+            entry.put("size", new JsonNumber(size));
+            entry.put("title", stringOrNull(title));
             entry.put("subFolder", stringOrNull(Cache.getPathFromVideoDescriptor(video)));
-            entry.put("filename", stringOrNull(cache.getCacheFileName()));
-            entry.put("ts", new JsonNumber(cache.getCacheFile().lastModified() / 1000L));
+            entry.put("filename", stringOrNull(filename));
+            entry.put("ts", new JsonNumber(ts));
         } else {
             File tmpFile = Cache.video2Tmp.get(video);
             entry.put("size", new JsonNumber(cache.tmpFinalSize()));

@@ -24,13 +24,14 @@ public class ViewableLoggerHandler implements LoggerHandler {
 	
 	static ArrayList<String> log = new ArrayList<String>();
 	public static String getLogWithTableTag() {
-		if (log.size() > 300) {
-			ArrayList<String> log2 =new ArrayList<String>();
-			log2.addAll(log.subList(log.size() - 250, log.size()));
-			log = log2;
+		ArrayList<String> snapshot;
+		synchronized (ViewableLoggerHandler.class) {
+			trimLogLocked();
+			snapshot = new ArrayList<String>(log);
 		}
-		StringBuffer buf = new StringBuffer("<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\"></head><body><style type=\"text/css\">td {font-family: ＭＳ ゴシック; white-space: pre; }</style><table>");
-		for (String line : log) {
+		StringBuilder buf = new StringBuilder(Math.max(256, snapshot.size() * 96));
+		buf.append("<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\"></head><body><style type=\"text/css\">td {font-family: ＭＳ ゴシック; white-space: pre; }</style><table>");
+		for (String line : snapshot) {
 			if (!line.startsWith("DEBUG\0")) {
 				String []a = line.split("\0");
 				if (a[1].equals("WARN"))
@@ -43,17 +44,27 @@ public class ViewableLoggerHandler implements LoggerHandler {
 			}
 		}
 		buf.append("</table></body></html>");
-		return new String(buf);
+		return buf.toString();
 	}
-	
+
+	private static void trimLogLocked() {
+		if (log.size() > 300) {
+			ArrayList<String> log2 = new ArrayList<String>(250);
+			log2.addAll(log.subList(log.size() - 250, log.size()));
+			log = log2;
+		}
+	}
+
+	private static final java.time.format.DateTimeFormatter TIME_FORMATTER =
+			java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss\n");
+
 	private static String timeString() {
-		SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss'\n'");
-		Time date = new Time(System.currentTimeMillis());
-		return df.format(date);
+		return TIME_FORMATTER.format(java.time.LocalDateTime.now());
 	}
 	
 	private static synchronized void addLog(String category, String message) {
-    	log.add("" + ++lineCount + '\0' + category + '\0' + timeString() + '\0' + message);
+		log.add("" + ++lineCount + '\0' + category + '\0' + timeString() + '\0' + message);
+		trimLogLocked();
 	}
 
     /* (非 Javadoc)

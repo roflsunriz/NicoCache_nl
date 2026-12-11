@@ -211,14 +211,21 @@ public class HttpHeader {
         return -1L;
     }
 
+    private static final TimeZone GMT_TIME_ZONE = TimeZone.getTimeZone("GMT");
+    private static final ThreadLocal<SimpleDateFormat> HTTP_DATE_FORMAT =
+            ThreadLocal.withInitial(() -> {
+                SimpleDateFormat df =
+                        new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US);
+                df.setTimeZone(GMT_TIME_ZONE);
+                return df;
+            });
+
     // HTTP-date(RFC2822 3.3. Date and Time Specification)
     private static DateFormat getDateFormatForDateField() {
         // RFC2822 allows to omit seconds, but this method does not.
         // "Z" also accepts obsoleted time zone form such as "JST".
-        DateFormat df =
-                new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US);
-        df.setTimeZone(TimeZone.getTimeZone("GMT"));
-
+        SimpleDateFormat df = HTTP_DATE_FORMAT.get();
+        df.setTimeZone(GMT_TIME_ZONE);
         return df;
     }
 
@@ -295,7 +302,8 @@ public class HttpHeader {
                 positiveIntegerProperty(
                         "httpHeaderMaxLineBytes",
                         DEFAULT_MAX_HEADER_LINE_BYTES));
-        ByteArrayOutputStream lineBuf = new ByteArrayOutputStream(512);
+        byte[] lineBuf = new byte[512];
+        int lineLen = 0;
 
         while ((ch = source.read()) != -1) {
             headerBytes++;
@@ -303,11 +311,15 @@ public class HttpHeader {
                 throw new HttpIOException("HTTP header exceeds "
                         + maxHeaderBytes + " bytes");
             }
-            lineBuf.write(ch);
-            if (lineBuf.size() > maxLineBytes) {
+            if (lineLen >= maxLineBytes) {
                 throw new HttpIOException("HTTP header line exceeds "
                         + maxLineBytes + " bytes");
             }
+            if (lineLen == lineBuf.length) {
+                int newCap = Math.min(maxLineBytes, lineBuf.length * 2);
+                lineBuf = java.util.Arrays.copyOf(lineBuf, newCap);
+            }
+            lineBuf[lineLen++] = (byte) ch;
 
             if (ch != '\n') { // go next read() immediately for performance.
                 continue;
@@ -315,20 +327,20 @@ public class HttpHeader {
 
             // interpret as ISO-8859-1, because it can preserve
             // original byte sequence in Java string.
-            String line = lineBuf.toString(ISO_8859_1);
+            String line = new String(lineBuf, 0, lineLen, java.nio.charset.StandardCharsets.ISO_8859_1);
 
             if (startLine == null) {
                 // IE sends additional CRLF after POST request.
                 // see http://support.microsoft.com/kb/823099/
                 // see http://httpd.apache.org/docs/1.3/misc/known_client_problems.html#trailing-crlf
-                if (line.equals("\r\n")) {
-                    lineBuf.reset();
+                if (lineLen == 2 && lineBuf[0] == '\r' && lineBuf[1] == '\n') {
+                    lineLen = 0;
                     continue;
                 }
 
                 startLine = line;
             } else {
-                if (line.equals("\r\n")) {
+                if (lineLen == 2 && lineBuf[0] == '\r' && lineBuf[1] == '\n') {
                     break;
                 }
 
@@ -341,11 +353,11 @@ public class HttpHeader {
                 }
             }
 
-            lineBuf.reset();
+            lineLen = 0;
         }
 
         if (startLine == null || ch == -1) {
-            String header = createIncompleteHeaderString(lineBuf);
+            String header = createIncompleteHeaderString(lineBuf, lineLen);
             throw new HttpIOException("premature end of header: " + header);
         }
     }
@@ -356,16 +368,15 @@ public class HttpHeader {
         return configured > 0 ? configured : defaultValue;
     }
 
-    private String createIncompleteHeaderString(ByteArrayOutputStream lineBuf)
-            throws UnsupportedEncodingException {
+    private String createIncompleteHeaderString(byte[] lineBuf, int lineLen) {
         String header = messageHeaders.toString();
 
         if (startLine != null) {
             header = startLine + header;
         }
 
-        if (lineBuf.size() > 0) {
-            header = header + lineBuf.toString(ISO_8859_1);
+        if (lineLen > 0) {
+            header = header + new String(lineBuf, 0, lineLen, java.nio.charset.StandardCharsets.ISO_8859_1);
         }
 
         return header;

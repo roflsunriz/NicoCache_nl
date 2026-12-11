@@ -333,8 +333,8 @@ public class URLResource extends Resource {
         return captureResponseHeader;
     }
 
-    private final Pattern IPADDR_PATTERN = Pattern.compile("[0-9]++(?:\\.[0-9]++)*+|\\[[0-9a-fA-F:]+\\]");
-    private final Pattern SECOND_LEVEL_DOMAIN_PATTERN = Pattern.compile(".*?([a-zA-Z0-9-]+\\.[a-zA-Z0-9-]+)\\.?");
+    private static final Pattern IPADDR_PATTERN = Pattern.compile("[0-9]++(?:\\.[0-9]++)*+|\\[[0-9a-fA-F:]+\\]");
+    private static final Pattern SECOND_LEVEL_DOMAIN_PATTERN = Pattern.compile(".*?([a-zA-Z0-9-]+\\.[a-zA-Z0-9-]+)\\.?");
     private String getSecondLevelDomain(String host) {
         Matcher m;
         if ((m = IPADDR_PATTERN.matcher(host)).matches()) {

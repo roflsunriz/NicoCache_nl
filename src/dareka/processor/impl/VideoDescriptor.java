@@ -12,6 +12,8 @@ public class VideoDescriptor implements Comparable<VideoDescriptor> {
     private final String id;       // smXXXXXXX
     private final String type;     // sm
     private final String idNumber; // XXXXXXX
+    private final int idNumberInt;
+    private final boolean hasIdNumberInt;
     private final String postfix;  // .mp4
 
     // キャッシュファイル名がsmXXX[vm,(vb,)ab]_title.ext形式であるかどうか.
@@ -52,6 +54,15 @@ public class VideoDescriptor implements Comparable<VideoDescriptor> {
         this.id = id;
         this.type = CacheFilenameParser.canonicalType(id.substring(0, 2));
         this.idNumber = id.substring(2);
+        int parsedId = 0;
+        boolean parsedOk = false;
+        try {
+            parsedId = Integer.parseInt(this.idNumber);
+            parsedOk = true;
+        } catch (NumberFormatException ignored) {
+        }
+        this.idNumberInt = parsedId;
+        this.hasIdNumberInt = parsedOk;
         this.postfix = CacheFilenameParser.canonicalPostfix(postfix);
         this.dmc = dmc;
         this.low = low;
@@ -441,8 +452,8 @@ public class VideoDescriptor implements Comparable<VideoDescriptor> {
     @Override
     public int compareTo(VideoDescriptor o) {
         int t;
-        int n1 = Integer.parseInt(this.getIdNumber());
-        int n2 = Integer.parseInt(o.getIdNumber());
+        int n1 = this.hasIdNumberInt ? this.idNumberInt : Integer.parseInt(this.getIdNumber());
+        int n2 = o.hasIdNumberInt ? o.idNumberInt : Integer.parseInt(o.getIdNumber());
         if (n1 < n2) {
             return -1;
         } else if (n1 > n2) {

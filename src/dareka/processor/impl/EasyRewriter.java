@@ -765,37 +765,55 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
         }
         ArrayList<UserFilter> matched =
             new ArrayList<>(filterLists.replace.size());
+        String requestHeaderStr = null;
+        String contentTypeHeader = responseHeader != null
+                ? responseHeader.getMessageHeader(HttpHeader.CONTENT_TYPE)
+                : null;
+        boolean isLocalUrl = LocalDirProcessor.isSupportedURL(url);
+        int localPos = isLocalUrl ? url.indexOf("local/") : -1;
+        String localPrefix = localPos > 0 ? url.substring(0, localPos) : null;
         for (UserFilter u : filterLists.replace) {
             if (!u.url.matcher(url).lookingAt()) {
                 continue;
             }
-            if (u.requireHeader != null && (requestHeader == null ||
-                    !u.requireHeader.find(requestHeader.toString()))) {
-                continue;
+            if (u.requireHeader != null) {
+                if (requestHeader == null) {
+                    continue;
+                }
+                if (requestHeaderStr == null) {
+                    requestHeaderStr = requestHeader.toString();
+                }
+                if (!u.requireHeader.find(requestHeaderStr)) {
+                    continue;
+                }
             }
             if (u.contentType != null && (responseHeader == null ||
-                    !u.contentType.find(responseHeader.getMessageHeader(
-                            HttpHeader.CONTENT_TYPE)))) {
+                    !u.contentType.find(contentTypeHeader))) {
                 continue;
             }
             if (responseHeader != null) {
                 int statusCode = responseHeader.getStatusCode();
                 if (u.statusCodes != null) {
-                    if (!Arrays.stream(u.statusCodes).anyMatch(code -> code == statusCode))
+                    boolean codeMatched = false;
+                    for (int code : u.statusCodes) {
+                        if (code == statusCode) {
+                            codeMatched = true;
+                            break;
+                        }
+                    }
+                    if (!codeMatched) {
                         continue;
+                    }
                 } else {
                     // For backward compatibility
                     if (statusCode != 200 && statusCode != 403 && statusCode != 404 && statusCode != 503)
                         continue;
                 }
             }
-            if (LocalDirProcessor.isSupportedURL(url)) {
+            if (localPrefix != null && u.url.matcher(localPrefix).lookingAt()) {
                 // local以外もマッチする場合は互換性維持のためMatchLocalを確認
                 // local限定でマッチする場合は新規フィルタなので素通し
-                int pos = url.indexOf("local/");
-                if (pos > 0 && u.url.matcher(url.substring(0, pos)).lookingAt()) {
-                    if (!u.matchLocal) continue;
-                }
+                if (!u.matchLocal) continue;
             }
             matched.add(u);
         }
@@ -1063,10 +1081,10 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
             Logger.warning("invalid idGroup: " + u.name);
             return null;
         }
-        boolean eachSmidIsThread = eachSmid != null && eachSmid.matches("\\d{10,}");
+        boolean eachSmidIsThread = TextUtil.isThreadId(eachSmid);
         if (thread2id != null && eachSmidIsThread) {
             if (eachId != null) {
-                if (eachId.matches("\\d{1,9}")) {
+                if (isDigitsRange(eachId, 1, 9)) {
                     thread2id.putIfAbsent(eachSmid, eachId);
                 }
             } else {
@@ -1083,9 +1101,11 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
             VideoDescriptor video = Cache.getPreferredCachedVideo(eachSmid);
             if (!u.noCache && video != null) {
                 // キャッシュが存在する場合に置換
-                return replaces[video.isDmc() ? (video.isLow() ? 4 : 3):
-                                                (video.isLow() ? 2 : 1)]
-                        .replaceAll("<eachSmid>", eachSmid);
+                String tmpl = replaces[video.isDmc() ? (video.isLow() ? 4 : 3):
+                                                       (video.isLow() ? 2 : 1)];
+                return tmpl.indexOf("<eachSmid>") >= 0
+                        ? tmpl.replace("<eachSmid>", eachSmid)
+                        : tmpl;
             } else if (u.noCache && video == null) {
                 // キャッシュが存在しない場合に置換
                 return replaces[0];
@@ -1095,7 +1115,7 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
                 eachId = null;
             } else {
                 eachId = u.idGroupString[1];
-                if (eachId.matches("URL\\d+")) { // URLグループ参照
+                if (isUrlGroupRef(eachId)) { // URLグループ参照
                     int g = Integer.parseInt(eachId.substring(3));
                     Matcher m = u.url.matcher(url);
                     if (m.find() && m.groupCount() <= g) {
@@ -1108,10 +1128,12 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
                 if (type == NLFilterListener.NOT_SUPPORTED) {
                     continue;
                 } else if (!u.noCache && type != NLFilterListener.NOT_EXISTS) {
-                    return replaces[type == NLFilterListener.EXISTS_DMCLOW ? 4:
-                                    type == NLFilterListener.EXISTS_DMC ? 3:
-                                    type == NLFilterListener.EXISTS_LOW ? 2: 1]
-                            .replaceAll("<eachSmid>", eachSmid);
+                    String tmpl = replaces[type == NLFilterListener.EXISTS_DMCLOW ? 4:
+                                           type == NLFilterListener.EXISTS_DMC ? 3:
+                                           type == NLFilterListener.EXISTS_LOW ? 2: 1];
+                    return tmpl.indexOf("<eachSmid>") >= 0
+                            ? tmpl.replace("<eachSmid>", eachSmid)
+                            : tmpl;
                 } else if (u.noCache && type == NLFilterListener.NOT_EXISTS) {
                     return replaces[0];
                 }
@@ -1120,15 +1142,47 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
         return null; // 置換しない
     }
 
+    private static boolean isDigitsRange(String s, int minLen, int maxLen) {
+        if (s == null) return false;
+        int len = s.length();
+        if (len < minLen || len > maxLen) return false;
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    private static boolean isAllDigits(String s) {
+        return isDigitsRange(s, 1, Integer.MAX_VALUE);
+    }
+
+    private static boolean isUrlGroupRef(String s) {
+        if (s == null || s.length() <= 3 || !s.startsWith("URL")) {
+            return false;
+        }
+        for (int i = 3; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
     private boolean doReplacement(UserFilter u, FilterContent fc, String replace) {
         if ((replace = fc.replaceVariables(replace, this == INSTANCE_SYS)) == null) {
             return false;
         }
 
-        replace = replaceTS(replace, fc);
-        replace = replaceREENCODED(replace, fc);
-        replace = replaceREENCODED_BITRATE(replace, fc);
-        replace = replaceCaseWhen(replace, fc);
+        if (replace.indexOf("$TS(") >= 0) {
+            replace = replaceTS(replace, fc);
+        }
+        if (replace.indexOf("$REENCODED") >= 0) {
+            replace = replaceREENCODED(replace, fc);
+            replace = replaceREENCODED_BITRATE(replace, fc);
+        }
+        if (replace.indexOf("<nlcase") >= 0 || replace.indexOf("<NLCASE") >= 0) {
+            replace = replaceCaseWhen(replace, fc);
+        }
         fc.appendReplacement(replace);
         boolean replaced = true;
 
@@ -2165,7 +2219,8 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
 
         HashMap<String, String> nlVars = new HashMap<>();
         HashMap<String, String> thread2id = new HashMap<>();
-        String id = "", smid = "", memoryId = "", freeSpace = "";
+        String id = "", smid = "", memoryId = "";
+        String freeSpace = null;
 
         FilterContent(String url, String content,
                 HttpRequestHeader requestHeader, HttpResponseHeader responseHeader) {
@@ -2173,14 +2228,14 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
             this.content = content;
             this.requestHeader = requestHeader;
             this.responseHeader = responseHeader;
-            sb = new StringBuffer(content.length() * 2);
+            sb = new StringBuffer(content.length() + 256);
 
             // watchページ限定でsmidを取得
             Matcher m = WATCH_PAGE_PATTERN.matcher(url);
             if (m.matches()) {
                 smid = m.group(1);
                 memoryId = smid;
-                if (smid.matches("\\d+")) {
+                if (isAllDigits(smid)) {
                     m = VIDEO_ID_PATTERN.matcher(content);
                     if (m.find()) {
                         smid = m.group(1);
@@ -2190,14 +2245,21 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
                     id = smid.substring(2);
                 }
             }
-            // キャッシュ空き容量
-            long freeSize = DiskFreeSpace.get(Cache.getCacheDir());
-            if (freeSize < Long.MAX_VALUE) {
-                freeSpace = String.format("%.2f", freeSize / 1024.0 / 1024 / 1024);
-            }
 
             // 組み込み変数
             nlVars.put("VERSION", Main.VER_STRING);
+        }
+
+        private String getFreeSpace() {
+            if (freeSpace == null) {
+                long freeSize = DiskFreeSpace.get(Cache.getCacheDir());
+                if (freeSize < Long.MAX_VALUE) {
+                    freeSpace = String.format("%.2f", freeSize / 1024.0 / 1024 / 1024);
+                } else {
+                    freeSpace = "";
+                }
+            }
+            return freeSpace;
         }
 
         @Override
@@ -2258,13 +2320,28 @@ public class EasyRewriter implements Rewriter, RequestFilter, ConfigObserver {
 
         String replaceStaticVariables(String s) {
             // 従来のものは互換性維持のためnlVarで扱わない
-            return s.replaceAll("<id>", id)
-                    .replaceAll("<smid>", smid)
-                    .replaceAll("<memoryId>", memoryId)
-                    .replaceAll("<freeSpace>", freeSpace);
+            if (s.indexOf('<') < 0) {
+                return s;
+            }
+            if (s.indexOf("<id>") >= 0) {
+                s = s.replace("<id>", id);
+            }
+            if (s.indexOf("<smid>") >= 0) {
+                s = s.replace("<smid>", smid);
+            }
+            if (s.indexOf("<memoryId>") >= 0) {
+                s = s.replace("<memoryId>", memoryId);
+            }
+            if (s.indexOf("<freeSpace>") >= 0) {
+                s = s.replace("<freeSpace>", getFreeSpace());
+            }
+            return s;
         }
 
         String replaceVariables(String s, boolean sys) {
+            if (s.indexOf("<nlVar:") < 0) {
+                return s;
+            }
             String value;
             Matcher m = NLVAR_PATTERN.matcher(s);
             if (m.find()) {

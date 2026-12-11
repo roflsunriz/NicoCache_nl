@@ -5,7 +5,7 @@ import java.io.StringWriter;
 
 public class DefaultLoggerHandler implements LoggerHandler {
     private static /*final*/ boolean DEBUG = Boolean.getBoolean("dareka.debug");
-    private static boolean dedupeEnabled = false;
+    private static volatile boolean dedupeEnabled = false;
 
     public static void setDebug(boolean debug) { // [nl]
         DEBUG = debug;
@@ -20,7 +20,9 @@ public class DefaultLoggerHandler implements LoggerHandler {
      */
     public void debug(String message) {
         if (DEBUG) {
-            dedupeMessage(null);
+            if (dedupeEnabled) {
+                dedupeMessage(null);
+            }
             System.out.println("DEBUG: " + message);
         }
     }
@@ -56,7 +58,7 @@ public class DefaultLoggerHandler implements LoggerHandler {
      * @see dareka.common.LoggerHandler2#info(java.lang.String)
      */
     public void info(String message) {
-        if (dedupeMessage(message)) {
+        if (!dedupeEnabled || dedupeMessage(message)) {
             System.out.println(message);
         }
     }
@@ -72,7 +74,9 @@ public class DefaultLoggerHandler implements LoggerHandler {
      * @see dareka.common.LoggerHandler2#warning(java.lang.String)
      */
     public void warning(String message) {
-        dedupeMessage(null);
+        if (dedupeEnabled) {
+            dedupeMessage(null);
+        }
         System.out.println(message);
     }
 
@@ -80,7 +84,9 @@ public class DefaultLoggerHandler implements LoggerHandler {
      * @see dareka.common.LoggerHandler2#error(java.lang.Throwable)
      */
     public void error(Throwable t) {
-        dedupeMessage(null);
+        if (dedupeEnabled) {
+            dedupeMessage(null);
+        }
         System.out.println(getStackTraceString(t));
     }
 

@@ -3,7 +3,7 @@ package dareka.common.json;
 
 public abstract class JsonValue {
     public String toJson() {
-        return toJson(new StringBuilder()).toString();
+        return toJson(new StringBuilder(256)).toString();
     }
     public abstract StringBuilder toJson(StringBuilder sb);
     public abstract boolean toBoolean();
@@ -22,19 +22,12 @@ public abstract class JsonValue {
         return Json.getValueStrictly(this, args);
     }
     public JsonValue get(Object...args) {
-        try {
-            return Json.getValueStrictly(this, args);
-        } catch (JsonTypeException e) {
-            return null;
-        }
+        return Json.getValueOrNull(this, args);
     }
 
     public JsonObject getObject(Object...args) {
-        try {
-            return getObjectStrictly(args);
-        } catch (JsonTypeException e) {
-            return null;
-        }
+        JsonValue v = Json.getValueOrNull(this, args);
+        return (v instanceof JsonObject) ? (JsonObject) v : null;
     }
     public JsonObject getObjectStrictly(Object...args)
             throws JsonTypeException {
@@ -47,11 +40,8 @@ public abstract class JsonValue {
     }
 
     public JsonArray getArray(Object...args) {
-        try {
-            return getArrayStrictly(args);
-        } catch (JsonTypeException e) {
-            return null;
-        }
+        JsonValue v = Json.getValueOrNull(this, args);
+        return (v instanceof JsonArray) ? (JsonArray) v : null;
     }
     public JsonArray getArrayStrictly(Object...args)
             throws JsonTypeException {

@@ -309,11 +309,11 @@ public class ThumbProcessor2 implements Processor, ConfigObserver {
         int id = Integer.parseInt(m.group(3));
         String subid = m.group(4);
         String size = m.group(5);
-        Resource r = getThumbResourceFromCache(id, subid, size, requestHeader);
         if (!Boolean.getBoolean("thcacheLargeSize") && size != null) {
             // thcacheLargeSizeがfalseの時は.Mや.Lを新たにキャッシュしない
             return new URLResource(uri);
         }
+        Resource r = getThumbResourceFromCache(id, subid, size, requestHeader);
         if (r == null) {
             // キャッシュに無ければサムネ鯖から取得
             // 多重取得しないように既に取得中ならキャッシュするまで待つ
@@ -447,18 +447,31 @@ public class ThumbProcessor2 implements Processor, ConfigObserver {
             }
         }
 
+        private static final int MAX_REF_CACHE_ENTRIES = 16384;
+        private static final Object MISSING_REF = new Object();
+        private final ConcurrentHashMap<Integer, Object> refCache = new ConcurrentHashMap<>();
+
         public Ref get(int id) {
-            RefFile ref = getRefFile(id);
-            if (ref.exists()) {
-                return ref.read();
-            } else {
-                return null;
+            Object cached = refCache.get(id);
+            if (cached != null) {
+                return cached == MISSING_REF ? null : (Ref) cached;
             }
+            RefFile ref = getRefFile(id);
+            Ref loaded = ref.exists() ? ref.read() : null;
+            if (refCache.size() >= MAX_REF_CACHE_ENTRIES) {
+                refCache.clear();
+            }
+            refCache.put(id, loaded != null ? loaded : MISSING_REF);
+            return loaded;
         }
 
         public void put(int id, Ref ref) {
             RefFile reffile = getRefFile(id);
             reffile.write(ref);
+            if (refCache.size() >= MAX_REF_CACHE_ENTRIES) {
+                refCache.clear();
+            }
+            refCache.put(id, ref != null ? ref : MISSING_REF);
         }
 
         RefFile getRefFile(int id) {

@@ -34,12 +34,29 @@ public class Json {
     }
 
 
+    static final JsonNull NULL_SINGLETON = new JsonNull();
+    static final JsonTrue TRUE_SINGLETON = new JsonTrue();
+    static final JsonFalse FALSE_SINGLETON = new JsonFalse();
+
     public static JsonValue getValue(JsonValue root, Object[] a) {
-        try {
-            return getValueStrictly(root, a);
-        } catch (JsonTypeException e) {
-            return new JsonNull();
+        JsonValue v = getValueOrNull(root, a);
+        return (v != null || root == null) ? v : NULL_SINGLETON;
+    }
+
+    static JsonValue getValueOrNull(JsonValue root, Object[] a) {
+        if (root == null) return null;
+        JsonValue v = root;
+
+        for (Object key : a) {
+            if (v instanceof JsonObject && key instanceof String) {
+                v = ((JsonObject) v).get((String) key);
+            } else if (v instanceof JsonArray && key instanceof Integer) {
+                v = ((JsonArray) v).get((Integer) key);
+            } else {
+                return null;
+            }
         }
+        return v;
     }
 
     public static JsonValue getValueStrictly(JsonValue root, Object[] a)
@@ -195,11 +212,15 @@ class JsonParser {
 
     private JsonString parseString() {
         int start = index + 1;
+        boolean hasEscape = false;
         for (char c;;) {
             if ((c = nextChar()) == '"') {
                 String value = input.substring(start, index++);
-                return new JsonString(TextUtil.unescapeJSON(value), value);
+                return hasEscape
+                        ? new JsonString(TextUtil.unescapeJSON(value), value)
+                        : new JsonString(value, value);
             } else if (c == '\\') {
+                hasEscape = true;
                 if (nextChar() == 'u') {
                     index += 4;
                 }
@@ -222,11 +243,11 @@ class JsonParser {
                 String value = input.substring(start, end);
                 switch (value) {
                 case "null":
-                    return new JsonNull();
+                    return Json.NULL_SINGLETON;
                 case "true":
-                    return new JsonTrue();
+                    return Json.TRUE_SINGLETON;
                 case "false":
-                    return new JsonFalse();
+                    return Json.FALSE_SINGLETON;
                 }
             }
             debugLog("literal parse error");

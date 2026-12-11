@@ -96,7 +96,10 @@ final class GuiLogWebSocketServer implements AutoCloseable {
                 droppedEvents++;
             }
             queue.addLast(new GuiLogEvent(channel, safeMessage));
-            queueLock.notifyAll();
+            int newSize = queue.size();
+            if (newSize == 1 || newSize == batchSize) {
+                queueLock.notifyAll();
+            }
         }
     }
 
@@ -222,7 +225,16 @@ final class GuiLogWebSocketServer implements AutoCloseable {
                 return List.of();
             }
             if (queue.size() < batchSize) {
-                queueLock.wait(BATCH_DELAY_MILLIS);
+                long deadlineNanos = System.nanoTime()
+                        + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(BATCH_DELAY_MILLIS);
+                while (!closed.get() && queue.size() < batchSize) {
+                    long remainingNanos = deadlineNanos - System.nanoTime();
+                    if (remainingNanos <= 0L) {
+                        break;
+                    }
+                    long waitMillis = (remainingNanos + 999_999L) / 1_000_000L;
+                    queueLock.wait(waitMillis);
+                }
             }
             List<GuiLogEvent> batch = new ArrayList<>(batchSize + 1);
             int encodedBytes = Integer.BYTES + 1 + Integer.BYTES;

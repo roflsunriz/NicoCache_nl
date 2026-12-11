@@ -161,8 +161,10 @@ public class HostportResource extends Resource {
                 sc.register(processingSelector, SelectionKey.OP_READ);
             SelectionKey bcKey =
                 bc.register(processingSelector, SelectionKey.OP_READ);
-            scKey.attach(bc); // 後で対になる側を取得できるようにしておく
-            bcKey.attach(sc);
+            TunnelPeer scPeer = new TunnelPeer(bc, bcKey, ByteBuffer.allocate(BUF_SIZE));
+            TunnelPeer bcPeer = new TunnelPeer(sc, scKey, ByteBuffer.allocate(BUF_SIZE));
+            scKey.attach(scPeer);
+            bcKey.attach(bcPeer);
 
             handleConnectOnSelector(processingSelector);
         } finally {
@@ -171,28 +173,43 @@ public class HostportResource extends Resource {
         }
     }
 
+    private static final class TunnelPeer {
+        final SocketChannel targetChannel;
+        final SelectionKey targetKey;
+        final ByteBuffer outBuf;
+        boolean targetShutdownPending = false;
+
+        TunnelPeer(SocketChannel targetChannel, SelectionKey targetKey, ByteBuffer outBuf) {
+            this.targetChannel = targetChannel;
+            this.targetKey = targetKey;
+            this.outBuf = outBuf;
+            this.outBuf.limit(0);
+        }
+    }
+
     /**
      * CONNECT処理。Selectorのcloseを見やすくするために分割。
+     * バックプレッシャー発生時は OP_READ を一時停止して OP_WRITE 待機へ遷移し、
+     * ノンブロッキング write() のビジースピンと双方向デッドロックを防ぐ。
      *
      * @param sel
      * @throws IOException
      */
     private void handleConnectOnSelector(Selector sel) throws IOException {
-        ByteBuffer bbuf = ByteBuffer.allocate(BUF_SIZE);
-        int len;
-
         int timeout = Integer.getInteger("readTimeout");
+        boolean keyCancelled = false;
 
-        // キーセットが0個の状態でselect()を呼ぶと永遠に待ってしまう。
-        // しかし取り消されたキーセットは選択操作を行わないと実際に削除されない。
-        // そこで更新させるためだけにselectNow()を呼ぶが
-        // こうするとselect()の戻り値が0になることがある。
-        int selcount;
-        while ((selcount = sel.selectNow()) >= 0 && sel.keys().size() > 0
-                && (selcount > 0 || sel.select(timeout) >= 0)) {
+        while (true) {
+            if (keyCancelled) {
+                sel.selectNow();
+                keyCancelled = false;
+            }
+            if (sel.keys().isEmpty()) {
+                break;
+            }
+            int selected = sel.select(timeout);
             Set<SelectionKey> selKeys = sel.selectedKeys();
-
-            if (selKeys.isEmpty()) {
+            if (selected == 0 && selKeys.isEmpty()) {
                 // timeout
                 break;
             }
@@ -202,28 +219,68 @@ public class HostportResource extends Resource {
             for (Iterator<SelectionKey> ite = selKeys.iterator(); ite.hasNext();) {
                 SelectionKey key = ite.next();
                 ite.remove();
-
-                SocketChannel readCh = (SocketChannel) key.channel();
-                SocketChannel writeCh = (SocketChannel) key.attachment();
-
-                bbuf.clear();
-                try {
-                    len = readCh.read(bbuf);
-                } catch (IOException e) {
-                    // select()を使っているので
-                    // 「既存の接続はリモート ホストに強制的に切断されました。」
-                    // で切断されることはないかも知れないが
-                    // 念のため対応しておく
-                    len = -1;
+                if (!key.isValid()) {
+                    continue;
                 }
 
-                if (len == -1) {
-                    key.cancel();
-                    writeCh.socket().shutdownOutput();
-                } else {
-                    bbuf.flip();
-                    while (bbuf.hasRemaining()) {
-                        writeCh.write(bbuf);
+                SocketChannel ch = (SocketChannel) key.channel();
+                TunnelPeer peer = (TunnelPeer) key.attachment();
+
+                if (key.isWritable()) {
+                    // peer.targetKey 側の outBuf が自分(ch)宛の未送信データ
+                    TunnelPeer sourcePeer = (TunnelPeer) peer.targetKey.attachment();
+                    ByteBuffer pending = sourcePeer.outBuf;
+                    if (pending.hasRemaining()) {
+                        ch.write(pending);
+                    }
+                    if (!pending.hasRemaining()) {
+                        // 全送信完了: OP_WRITE を解除し、送信元の OP_READ を再開
+                        key.interestOps(key.interestOps() & ~SelectionKey.OP_WRITE);
+                        if (sourcePeer.targetShutdownPending) {
+                            sourcePeer.targetShutdownPending = false;
+                            try {
+                                ch.socket().shutdownOutput();
+                            } catch (IOException ignored) {
+                            }
+                        } else if (peer.targetKey.isValid()) {
+                            peer.targetKey.interestOps(
+                                    peer.targetKey.interestOps() | SelectionKey.OP_READ);
+                        }
+                    }
+                }
+
+                if (key.isValid() && key.isReadable()) {
+                    ByteBuffer outBuf = peer.outBuf;
+                    outBuf.clear();
+                    int len;
+                    try {
+                        len = ch.read(outBuf);
+                    } catch (IOException e) {
+                        len = -1;
+                    }
+
+                    if (len == -1) {
+                        key.cancel();
+                        keyCancelled = true;
+                        if (outBuf.hasRemaining() && outBuf.limit() > 0) {
+                            // unreachable since clear() was called before read
+                        }
+                        outBuf.limit(0);
+                        try {
+                            peer.targetChannel.socket().shutdownOutput();
+                        } catch (IOException ignored) {
+                        }
+                    } else if (len > 0) {
+                        outBuf.flip();
+                        peer.targetChannel.write(outBuf);
+                        if (outBuf.hasRemaining()) {
+                            // バックプレッシャー: OP_READ を停止して OP_WRITE 待機
+                            key.interestOps(key.interestOps() & ~SelectionKey.OP_READ);
+                            if (peer.targetKey.isValid()) {
+                                peer.targetKey.interestOps(
+                                        peer.targetKey.interestOps() | SelectionKey.OP_WRITE);
+                            }
+                        }
                     }
                 }
             }

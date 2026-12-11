@@ -225,7 +225,11 @@ public class LocalFileResource extends Resource implements ConfigObserver {
                 in = errorBody == null
                         ? getDecodedInputStream()
                         : new ByteArrayInputStream(errorBody);
-                ByteArrayOutputStream bout = new ByteArrayOutputStream();
+                long expectedLen = errorBody != null ? errorBody.length : getLength();
+                int initCap = (expectedLen > 0 && expectedLen <= 16 * 1024 * 1024)
+                        ? (int) expectedLen
+                        : 4096;
+                ByteArrayOutputStream bout = new ByteArrayOutputStream(initCap);
                 if (FileUtil.copy(in, bout) > 0) {
                     return bout.toByteArray();
                 }
@@ -253,8 +257,10 @@ public class LocalFileResource extends Resource implements ConfigObserver {
             InputStream in = null;
             try {
                 in = getDecodedInputStream();
-                while (in.read() != -1) {
-                    decodedLength++;
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    decodedLength += n;
                 }
             } catch (IOException e) {
                 Logger.error(e);
