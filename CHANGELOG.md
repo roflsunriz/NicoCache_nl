@@ -4,6 +4,18 @@
 旧形式の履歴は `documents/archive/ChangeLog.txt` と
 `documents/archive/変更点.txt` に保存している。
 
+## [1.9.15] - 2026-12-12
+
+### Changed
+
+- NicoCache_nl 全体の 6 サブシステムを Lean 4（`formal/nicocache-perf/`）で形式化し、コストモデルと状態機械の証明から機械的に発見した以下のパフォーマンスボトルネックを解消した（全 15 件の主要ボトルネックで 10 倍以上のコスト削減を機械証明）。
+  - **CMAF/Domand ストリーミング**: セグメント完了ごとの無条件プレイリスト再スキャン（$O(S^2)$ `stat()` 嵐）をプレイリスト更新時・未知セグメント時のみに限定し、`HlsTmpSegments` に増分バイト数累計と `Path.relativize()` を導入して `O(S)` 化。`ChunkListener` の `deleteOnExit()` による永久ヒープリークを除去し、復号バッファを 4 KiB → 64 KiB（出力バッファ再利用）へ拡張した。
+  - **キャッシュ・Web API・検索**: `CmafCacheInfo` が `CacheManager.statCache` を経由してキャッシュサイズ・更新時刻を取得するよう修正し、`POST /api/v1/cache-entry-queries` ごとの再帰ディスク走査を解消。`CacheManager.getCacheListAsJson()` で `readLock` をソート・I/O 前に解放し、`size()` の再計算結果をキャッシュ、`VideoDescriptor.compareTo()` の `Integer.parseInt()` をコンストラクタで事前解析、`SearchRewriter` 正規表現検索を `video2dir` 直接参照へ高速化した。
+  - **リライター・JSON・文字列処理**: `TextUtil.unescapeJSON()` のインプレース `StringBuilder.replace()`（$O(N \cdot E)$）を単一パス $O(N)$＋高速経路へ刷新、`escapeJSON()`/`unescapeHTML()`/`escapeHTML()`/`isVideoId()` 等を高速化。`Json` の非 `*Strictly` アクセサから例外制御フロー（`JsonTypeException`）を撤廃し、`JsonParser` のエスケープなし高速経路とシングルトン再利用を導入。`RewriterProcessor` の `rwSize` 誤判定による不要全本文バッファリングと HTML 二重デコードを解消し、`EasyRewriter` の毎マッチ `Pattern.compile`・毎レスポンス `DiskFreeSpace` 呼び出し、および `NestMatcher` の二重再マッチと同期 `Stack` を解消した。
+  - **ネットワーク・HTTP コア**: `HostportResource` のノンブロッキング `SocketChannel.write()` ビジースピンを `OP_WRITE` 待機と方向別バッファによるイベント駆動へ修正。`HttpHeader.init()` の 1 バイトごとの同期 `ByteArrayOutputStream` を非同期ローカルバッファへ置換し、`SimpleDateFormat` を `ThreadLocal` 化。`URLResource` の `Pattern` を `static final` 化、`HttpRequestHeader` の `Content-Length` 検証を文字ループ化、`LocalFileResource.getDecodedLength()` を 8 KiB バッファ化、`ClientAccessPolicy` のトークン解析キャッシュ、`Server` の `ConcurrentHashMap.newKeySet()` とリテラル `Pattern` キャッシュを導入した。
+  - **GUI・ログ・WebSocket**: `BoundedLogFile` の上限 1 MiB 到達後に毎行 1 MiB 全読込＋全書戻しが発生していた問題に 75% ヒステリシスを導入（I/O を 500 倍以上削減）。`GuiLogWebSocketServer` の毎 `publish()` での `notifyAll()` による 16ms バッチ結合破壊を修正し、`GuiLogBatchCodec` の UTF-8 長計算をゼロアロケーション化。`NLMain` のファイルログ無効時のタイムスタンプ生成回避と `DateTimeFormatter` 化、`ViewableLoggerHandler` の無制限リスト成長防止、`DefaultLoggerHandler` の `dedupeEnabled` 無効時ロック回避を行った。
+  - **サムネイル・コメント**: `ThumbProcessor2` に `Refs` の有界インメモリキャッシュを追加し、`thcacheLargeSize` 判定をキャッシュ参照前へ移動。`CommentDownloader.getLatestCommentFile()` にプレフィックス事前フィルタと `ThreadLocal<SimpleDateFormat>` を導入した。
+
 ## [1.9.14] - 2026-12-11
 
 ### Changed
