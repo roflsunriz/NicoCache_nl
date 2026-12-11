@@ -11,6 +11,7 @@ import dareka.common.DefaultLoggerHandler;
 import dareka.common.DiskFreeSpace;
 import dareka.common.Logger;
 import dareka.internal.ClientAccessPolicy;
+import dareka.internal.StartupProgress;
 import dareka.common.TextUtil;
 import dareka.processor.impl.Cache;
 import dareka.processor.impl.ThumbProcessor2;
@@ -37,9 +38,11 @@ public class Main {
     private static volatile Thread cleanerHookThread;          // [nl]
     private static volatile DirectoryWatcher directoryWatcher; // [nl]
     private static volatile ControlServer controlServer;
+    private static volatile boolean stopRequested;
     private static volatile boolean done = true;
 
     public static void stop() {
+        stopRequested = true;
         if (directoryWatcher != null) { // [nl]
             directoryWatcher.interrupt();
         }
@@ -57,6 +60,7 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        stopRequested = false;
         done = false;
         try {
             mainBody();
@@ -244,7 +248,17 @@ public class Main {
             Logger.info("Cache Folder: " + cacheFolder);
         }
 
+        StartupProgress.reset();
+        registerShutdownHook(Thread.currentThread());
+        controlServer = ControlServer.start(
+                NicoCachePaths.dataRoot(), NLMain::shutdown, Main::forceStop);
+        Logger.info("controlPort=" + controlServer.getPort());
+
+        controlServer.updatePhase("cache-scan");
         Cache.init();
+        if (stopRequested) {
+            return;
+        }
         Cache.cleanup();
         if (Boolean.getBoolean("displayCacheSizeOnInitialize"))
             Logger.info("total cache size = %s", TextUtil.bytesToString(Cache.size()));
@@ -262,6 +276,7 @@ public class Main {
 
         // [nl] サムネイルキャッシュ
         if (Boolean.getBoolean("cacheThumbnail")) {
+            controlServer.updatePhase("thumbnail-init");
             Logger.info(String.format("Thumbnail Cache: On (folder=%s)",
                     NicoCachePaths.thumbnailCacheDirectory()));
             ThumbProcessor2.init();
@@ -279,18 +294,19 @@ public class Main {
 
         Logger.info("----------");
 
+        if (stopRequested) {
+            return;
+        }
+
+        controlServer.updatePhase("server-init");
         CorsLiarManager.getInstance().load();
         SecureCookieStripper.register();
-
-        registerShutdownHook(Thread.currentThread());
 
         startupDirectoryWatcher(config); // [nl]
 
         ProxyPacUpdater.update();
         server = new Server(config);
-        controlServer = ControlServer.start(
-                NicoCachePaths.dataRoot(), NLMain::shutdown, Main::forceStop);
-        Logger.info("controlPort=" + controlServer.getPort());
+        controlServer.updatePhase("tls-init");
         tlsEndPoint = new TlsEndPoint();
         if (Boolean.getBoolean("enableMitm")) {
             if (!tlsEndPoint.init()) {
@@ -307,6 +323,10 @@ public class Main {
             Logger.info("TLSクライアント証明書ストアの初期化に失敗したため動作を停止します．");
             controlServer.markDegraded("tls-client-keystore-missing-or-invalid");
             server.startNop();
+            return;
+        }
+
+        if (stopRequested) {
             return;
         }
 

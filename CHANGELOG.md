@@ -4,6 +4,20 @@
 旧形式の履歴は `documents/archive/ChangeLog.txt` と
 `documents/archive/変更点.txt` に保存している。
 
+## [Unreleased]
+
+### Fixed
+
+- NAS（SMB）上の大規模キャッシュフォルダーを指定してランチャーから起動した際に、
+  `Cache.init()` と初期サイズ集計の完了まで管理 API が立ち上がらず 5 分で強制終了・
+  タイムアウトする問題を修正した。管理 API（`ControlServer`）をキャッシュ走査前に
+  `state=starting` で先行起動して起動フェーズと走査進捗を公開し、ランチャーは進捗が
+  更新されている間は強制終了せず待機するようにした。あわせて診断アプリ（`CoreProbe`）
+  が `state=starting` 中の未待受プロキシーを障害誤検知しないようにした。
+- `CacheManager.init()` での重複 `isDirectory()` 照会を除去し、`Files.find()` で取得済みの
+  ファイルサイズを初期集計に再利用することで、`displayCacheSizeOnInitialize=true` 時の
+  全キャッシュ直列 `file.length()` 往復を解消し、NAS 環境での起動時間を短縮した。
+
 ## [1.9.11] - 2026-12-11
 
 ### Added

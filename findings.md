@@ -111,8 +111,14 @@ NicoCache_nl は、ニコニコ動画向けのローカル HTTP/HTTPS プロキ�
   稼働API・導入JAR・公開JARを区別して調べる。本番の置換・再起動は別途の承認範囲で扱う。
 - ランチャーからの本体起動は、ランチャー独自の小さい`-Xmx`を付けずJDKの自動ヒープ設定を
   使う。起動時の`Cache.init()`はキャッシュ全体と`.folder`で参照する外部保存先を走査するため、
-  NASのスピンアップや多数のキャッシュでは通常より時間とメモリーを使う。起動待機は5分とし、
-  プロセス終了と管理APIの`degraded`は即時失敗、単なる初期走査中とは分けて扱う。
+  NASのスピンアップや多数のキャッシュでは通常より時間とメモリーを使う。管理API（`ControlServer`）は
+  `Cache.init()`より前に`state=starting`で起動して`StartupProgress`のフェーズ・走査件数・
+  シーケンス番号を返し、ランチャーの`ControlClient.waitUntilReady()`は進捗が更新されている間は
+  待機期限を延長する（無応答・進捗停止は5分タイムアウト、プロセス終了と`degraded`は即時失敗）。
+  診断アプリの`CoreProbe`も`control.ok && "starting".equals(coreState)`を`STARTING`として扱い、
+  初期化中のプロキシー未待受を`PROXY_UNRESPONSIVE`と誤検知しない。`CacheManager.init()`では
+  `Files.find()`で得た`BasicFileAttributes`を再利用し、重複`isDirectory()`と起動時直列`file.length()`を
+  避ける（2026-12-11確認）。
 - ローカルE2Eの裸LF拒否が200応答になる場合は、送受信バイトも照合する。
   2026-10-03の統合検証では、独立ループバックへの75バイトのLF要求が受信側で
   78バイトのCRLF要求へ変換された。同じ生成クラスへの直接入力は拒否したため、

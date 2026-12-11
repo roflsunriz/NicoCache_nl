@@ -46,6 +46,7 @@ import dareka.common.FileUtil;
 import dareka.common.LRUMap;
 import dareka.common.Logger;
 import dareka.common.M3u8Util;
+import dareka.internal.StartupProgress;
 import dareka.processor.util.FlvParser;
 import dareka.processor.util.LocalFlvTemplate;
 import dareka.processor.util.Mp4Parser;
@@ -172,6 +173,7 @@ public class CacheManager {
     protected static File video2File_put(VideoDescriptor video, File cacheFile) {
         video2FileLock.writeLock().lock();
         try {
+            initialScanTotalSize = -1L;
             removeXmlCache(TYPE_CACHELIST, video2dir.get(video));
             removeXmlCache(TYPE_CACHELIST_ALL, null);
             if (cacheFile != null) {
@@ -283,10 +285,14 @@ public class CacheManager {
         + "(\\.(?:swf|flv|mp4|hls|webm|mkv))" // group(7)
         + ")?$");
 
+    // [nl] 起動時走査で集計したキャッシュ合計サイズ（更新があったら無効化）
+    private static volatile long initialScanTotalSize = -1L;
+
     // 初期化
     public static synchronized void init() {
         video2FileLock.writeLock().lock();
         try {
+            initialScanTotalSize = -1L;
             cacheDir = UserDataPaths.configuredFile(
                     System.getProperty("cacheFolder"), "cache");
             cacheDir.mkdir();
@@ -324,6 +330,11 @@ public class CacheManager {
     protected static void searchCachesOnADirectory(File dir) {
         SearchCachesTask task = new SearchCachesTask(dir);
         task.run();
+        long totalSize = 0L;
+        for (Long size : task.scannedFileSizes.values()) {
+            totalSize += size;
+        }
+        initialScanTotalSize = totalSize;
         Logger.debug("SearchCachesTask.max_ntask = " + task.maxNumberOfTask.get());
     }
 
@@ -334,6 +345,8 @@ public class CacheManager {
         private final LinkedBlockingDeque<DirectoryTask> stack =
                 new LinkedBlockingDeque<>();
         private final AtomicLong ntask = new AtomicLong(0);
+        private final ConcurrentHashMap<VideoDescriptor, Long> scannedFileSizes =
+                new ConcurrentHashMap<>();
 
         private final int number_of_threads;
 
@@ -438,10 +451,14 @@ public class CacheManager {
                     entries = entries.parallel();
                 }
                 entries.forEach(entry -> {
-                    if (entry.attrs.isDirectory() && !isHlsCacheDirectory(entry.file)) {
+                    StartupProgress.recordScannedEntry();
+                    boolean isDir = entry.attrs != null
+                            ? entry.attrs.isDirectory()
+                            : entry.file.isDirectory();
+                    if (isDir && !entry.file.getName().endsWith(Cache.HLS)) {
                         String subPath = path + "/" + entry.file.getName();
                         addTask(entry.file, subPath, depth + 1, inDotFolder);
-                    } else if (entry.file.getName().endsWith(".folder") && !inDotFolder) {
+                    } else if (!isDir && entry.file.getName().endsWith(".folder") && !inDotFolder) {
                         File extDir = parseFolderFile(entry.file);
                         if (extDir != null) {
                             String extName = entry.file.getName().replaceFirst("\\.folder$", "");
@@ -450,7 +467,10 @@ public class CacheManager {
                         }
                     } else {
                         File file = fixKuLow(entry.file);
-                        putCacheFile2Table(file, path, depth);
+                        long entrySize = (!isDir && entry.attrs != null)
+                                ? entry.attrs.size()
+                                : 0L;
+                        putCacheFile2Table(file, path, depth, entrySize, scannedFileSizes);
                     }
                 });
             }
@@ -474,6 +494,11 @@ public class CacheManager {
 
     //[xmlfix]
     protected static void putCacheFile2Table(File file, String dir, int depth) {
+        putCacheFile2Table(file, dir, depth, -1L, null);
+    }
+
+    private static void putCacheFile2Table(File file, String dir, int depth,
+            long entrySize, Map<VideoDescriptor, Long> scannedFileSizes) {
         String filename = file.getName();
         VideoDescriptor vd;
         boolean tmp;
@@ -495,6 +520,9 @@ public class CacheManager {
             } else {
                 video2File.put(vd, file);
                 video2dir.put(vd, dir);
+                if (scannedFileSizes != null && entrySize >= 0L) {
+                    scannedFileSizes.put(vd, entrySize);
+                }
                 if (!vd.isDmc()) {
                     _id2File.put(vd.getId() + (vd.isLow() ? "low" : ""), file);
                 }
@@ -767,7 +795,7 @@ public class CacheManager {
     }
 
     public static boolean isHlsCacheDirectory(File file) {
-        return file.isDirectory() && file.getName().endsWith(Cache.HLS);
+        return file != null && file.getName().endsWith(Cache.HLS) && file.isDirectory();
     }
 
 
@@ -1024,6 +1052,10 @@ public class CacheManager {
 
     // キャッシュの合計サイズを返す
     public static long size() {
+        long cached = initialScanTotalSize;
+        if (cached >= 0L) {
+            return cached;
+        }
         long sum = 0;
 
         for (File file : video2File.values()) {

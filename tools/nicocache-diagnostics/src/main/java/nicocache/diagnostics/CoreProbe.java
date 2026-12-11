@@ -51,7 +51,7 @@ final class CoreProbe {
         HeartbeatSample.Health health;
         if (control.ok && proxy.ok && "running".equals(coreState)) {
             health = HeartbeatSample.Health.HEALTHY;
-        } else if (control.ok && proxy.ok) {
+        } else if (control.ok && ("starting".equals(coreState) || proxy.ok)) {
             health = HeartbeatSample.Health.STARTING;
         } else if (!control.ok && !proxy.ok) {
             health = HeartbeatSample.Health.UNRESPONSIVE;

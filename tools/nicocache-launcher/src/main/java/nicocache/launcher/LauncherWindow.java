@@ -252,9 +252,14 @@ final class LauncherWindow {
             return;
         }
         if (!"running".equals(status.getProperty("state"))) {
+            String state = status.getProperty("state", "unknown");
+            String phase = status.getProperty("phase", "");
+            String displayState = phase.isBlank()
+                    ? state
+                    : state + " (" + phase + ")";
             statusLabel.setText(MessageFormat.format(
                     messages.getString("status.starting"),
-                    status.getProperty("state", "unknown")));
+                    displayState));
             return;
         }
         try {

@@ -1,10 +1,20 @@
 package nicocache.launcher;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /** Regression tests for GUI and headless core launch modes. */
@@ -59,10 +69,136 @@ public final class CoreProcessTest {
                             Path.of(System.getProperty("java.home"), "bin")
                                     .toString()),
                     "development checkout must fall back to the current JRE");
+            testWaitUntilReadyExtendsWhileProgressing(application, data);
+            testWaitUntilReadyTimesOutWhenStalled(application, data);
             System.out.println("Core process mode tests passed");
         } finally {
             deleteTree(root);
         }
+    }
+
+    private static void testWaitUntilReadyExtendsWhileProgressing(
+            Path application, Path data) throws Exception {
+        LauncherPaths paths = LauncherPaths.resolve(application, data);
+        AtomicInteger calls = new AtomicInteger(0);
+        try (ServerSocket server = new ServerSocket()) {
+            server.bind(new InetSocketAddress("127.0.0.1", 0));
+            writeControlStatus(paths.getControlStatusFile(),
+                    server.getLocalPort(), "test-token", "starting",
+                    "cache-scan");
+            Thread responder = new Thread(() -> {
+                try {
+                    while (!server.isClosed()) {
+                        try (Socket client = server.accept()) {
+                            readHttpHeaders(client);
+                            int n = calls.incrementAndGet();
+                            String body;
+                            if (n < 6) {
+                                Thread.sleep(120L);
+                                body = "{\"status\":\"starting\",\"phase\":\"cache-scan\","
+                                        + "\"scannedEntries\":" + (n * 100)
+                                        + ",\"progressSequence\":" + n + "}";
+                            } else {
+                                writeControlStatus(paths.getControlStatusFile(),
+                                        server.getLocalPort(), "test-token",
+                                        "running", "ready");
+                                body = "{\"status\":\"running\",\"phase\":\"ready\","
+                                        + "\"scannedEntries\":600,\"progressSequence\":6}";
+                            }
+                            writeHttpJson(client, body);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            responder.setDaemon(true);
+            responder.start();
+
+            // Total wait (~600ms+) exceeds the 350ms idle timeout, but progress advances.
+            ControlClient.waitUntilReady(paths, null, Duration.ofMillis(350));
+            assertTrue(calls.get() >= 6,
+                    "waitUntilReady must keep waiting while progressSequence advances");
+        } finally {
+            Files.deleteIfExists(paths.getControlStatusFile());
+        }
+    }
+
+    private static void testWaitUntilReadyTimesOutWhenStalled(
+            Path application, Path data) throws Exception {
+        LauncherPaths paths = LauncherPaths.resolve(application, data);
+        try (ServerSocket server = new ServerSocket()) {
+            server.bind(new InetSocketAddress("127.0.0.1", 0));
+            writeControlStatus(paths.getControlStatusFile(),
+                    server.getLocalPort(), "test-token", "starting",
+                    "cache-scan");
+            Thread responder = new Thread(() -> {
+                try {
+                    while (!server.isClosed()) {
+                        try (Socket client = server.accept()) {
+                            readHttpHeaders(client);
+                            writeHttpJson(client,
+                                    "{\"status\":\"starting\",\"phase\":\"cache-scan\","
+                                            + "\"scannedEntries\":10,\"progressSequence\":1}");
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            responder.setDaemon(true);
+            responder.start();
+
+            boolean timedOut = false;
+            try {
+                ControlClient.waitUntilReady(paths, null, Duration.ofMillis(300));
+            } catch (IOException expected) {
+                timedOut = true;
+                assertTrue(expected.getMessage() != null
+                        && expected.getMessage().contains("cache-scan"),
+                        "timeout message should include stalled phase: "
+                                + expected.getMessage());
+            }
+            assertTrue(timedOut,
+                    "waitUntilReady must time out when progress stalls");
+        } finally {
+            Files.deleteIfExists(paths.getControlStatusFile());
+        }
+    }
+
+    private static void writeControlStatus(Path statusFile, int port,
+            String token, String state, String phase) throws IOException {
+        Files.createDirectories(statusFile.getParent());
+        Properties props = new Properties();
+        props.setProperty("host", "127.0.0.1");
+        props.setProperty("port", Integer.toString(port));
+        props.setProperty("token", token);
+        props.setProperty("pid", Long.toString(ProcessHandle.current().pid()));
+        props.setProperty("state", state);
+        props.setProperty("phase", phase);
+        try (OutputStream out = Files.newOutputStream(statusFile)) {
+            props.store(out, "test control status");
+        }
+    }
+
+    private static void readHttpHeaders(Socket client) throws IOException {
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
+        String line;
+        while ((line = reader.readLine()) != null && !line.isEmpty()) {
+            // drain request headers
+        }
+    }
+
+    private static void writeHttpJson(Socket client, String body)
+            throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        String headers = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: application/json; charset=utf-8\r\n"
+                + "Content-Length: " + bytes.length + "\r\n"
+                + "Connection: close\r\n\r\n";
+        OutputStream out = client.getOutputStream();
+        out.write(headers.getBytes(StandardCharsets.US_ASCII));
+        out.write(bytes);
+        out.flush();
     }
 
     private static int count(List<String> values, String expected) {

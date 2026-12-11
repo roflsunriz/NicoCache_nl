@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import dareka.common.Logger;
+import dareka.internal.StartupProgress;
 
 /**
  * Loopback-only control endpoint used by the independent launcher.
@@ -115,14 +116,29 @@ final class ControlServer implements AutoCloseable {
         acceptThread.start();
     }
 
+    void updatePhase(String phase) {
+        StartupProgress.setPhase(phase);
+        if (closed.get()) {
+            return;
+        }
+        try {
+            writeStatus();
+        } catch (IOException error) {
+            Logger.warning("管理APIの状態ファイルを更新できませんでした: "
+                    + error);
+        }
+    }
+
     void markReady() throws IOException {
         problem = "";
+        StartupProgress.setPhase("ready");
         state.set("running");
         writeStatus();
     }
 
     void markDegraded(String reason) throws IOException {
         problem = reason == null ? "unknown" : reason;
+        StartupProgress.setPhase("degraded");
         state.set("degraded");
         writeStatus();
     }
@@ -316,7 +332,10 @@ final class ControlServer implements AutoCloseable {
 
     private String statusJson() {
         return "{\"status\":\"" + jsonEscape(state.get())
-                + "\",\"pid\":" + ProcessHandle.current().pid()
+                + "\",\"phase\":\"" + jsonEscape(StartupProgress.getPhase())
+                + "\",\"scannedEntries\":" + StartupProgress.getScannedEntries()
+                + ",\"progressSequence\":" + StartupProgress.getSequence()
+                + ",\"pid\":" + ProcessHandle.current().pid()
                 + ",\"port\":" + port
                 + ",\"proxyPort\":" + Integer.getInteger("listenPort", 8080)
                 + ",\"problem\":\"" + jsonEscape(problem)
@@ -373,6 +392,7 @@ final class ControlServer implements AutoCloseable {
         properties.setProperty("pid", Long.toString(ProcessHandle.current().pid()));
         properties.setProperty("token", token);
         properties.setProperty("state", state.get());
+        properties.setProperty("phase", StartupProgress.getPhase());
         if (!problem.isBlank()) {
             properties.setProperty("problem", problem);
         }

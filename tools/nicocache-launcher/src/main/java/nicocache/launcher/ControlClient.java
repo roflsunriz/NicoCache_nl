@@ -9,10 +9,25 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class ControlClient {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(2);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(CONNECT_TIMEOUT)
+            .build();
+    private static final Pattern JSON_STRING_STATUS =
+            Pattern.compile("\"status\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern JSON_STRING_PHASE =
+            Pattern.compile("\"phase\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern JSON_STRING_PROBLEM =
+            Pattern.compile("\"problem\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern JSON_LONG_PROGRESS_SEQUENCE =
+            Pattern.compile("\"progressSequence\"\\s*:\\s*(\\d+)");
+    private static final Pattern JSON_LONG_SCANNED_ENTRIES =
+            Pattern.compile("\"scannedEntries\"\\s*:\\s*(\\d+)");
 
     private ControlClient() {
     }
@@ -75,27 +90,72 @@ final class ControlClient {
 
     static void waitUntilReady(LauncherPaths paths, Process process,
             Duration timeout) throws IOException {
-        long deadline = System.nanoTime() + timeout.toNanos();
+        long timeoutNanos = timeout.toNanos();
+        long deadline = System.nanoTime() + timeoutNanos;
+        boolean controlReachable = false;
+        long lastProgressSequence = -1L;
+        String lastPhase = null;
         IOException last = null;
         while (System.nanoTime() < deadline) {
             if (process != null && !process.isAlive()) {
                 throw new IOException("本体が起動直後に終了しました");
             }
             Properties status = readStatusIfPresent(paths.getControlStatusFile());
+            boolean starting = false;
             if (isAlive(status)) {
                 if ("degraded".equals(status.getProperty("state"))) {
                     throw new IOException("本体は起動しましたがプロキシーを提供できません: "
                             + status.getProperty("problem", "unknown"));
                 }
                 try {
-                    HttpResponse<String> response = ping(paths);
-                    if (response.statusCode() == 200
-                            && "running".equals(status.getProperty("state"))) {
-                        return;
-                    }
+                    HttpResponse<String> response = getStatus(paths);
                     if (response.statusCode() == 200) {
-                        last = new IOException("本体のプロキシー準備中です: "
-                                + status.getProperty("state", "unknown"));
+                        String body = response.body();
+                        String reportedState = extractJsonString(
+                                JSON_STRING_STATUS, body,
+                                status.getProperty("state", "unknown"));
+                        if ("running".equals(reportedState)) {
+                            return;
+                        }
+                        if ("degraded".equals(reportedState)) {
+                            String problem = extractJsonString(
+                                    JSON_STRING_PROBLEM, body,
+                                    status.getProperty("problem", "unknown"));
+                            throw new IOException(
+                                    "本体は起動しましたがプロキシーを提供できません: "
+                                            + problem);
+                        }
+                        starting = true;
+                        String phase = extractJsonString(
+                                JSON_STRING_PHASE, body,
+                                status.getProperty("phase", ""));
+                        long progressSequence = extractJsonLong(
+                                JSON_LONG_PROGRESS_SEQUENCE, body, -1L);
+                        long scannedEntries = extractJsonLong(
+                                JSON_LONG_SCANNED_ENTRIES, body, -1L);
+                        boolean progressed = !controlReachable
+                                || (progressSequence >= 0L
+                                        && progressSequence != lastProgressSequence)
+                                || (!phase.isEmpty() && !phase.equals(lastPhase));
+                        controlReachable = true;
+                        if (progressed) {
+                            if (progressSequence >= 0L) {
+                                lastProgressSequence = progressSequence;
+                            }
+                            if (!phase.isEmpty()) {
+                                lastPhase = phase;
+                            }
+                            deadline = System.nanoTime() + timeoutNanos;
+                        }
+                        StringBuilder detail = new StringBuilder(
+                                "本体のプロキシー準備中です: state=").append(reportedState);
+                        if (!phase.isEmpty()) {
+                            detail.append(", phase=").append(phase);
+                        }
+                        if (scannedEntries >= 0L) {
+                            detail.append(", scannedEntries=").append(scannedEntries);
+                        }
+                        last = new IOException(detail.toString());
                     } else {
                         last = new IOException("管理APIの応答が不正です: "
                                 + response.statusCode());
@@ -105,13 +165,25 @@ final class ControlClient {
                         Thread.currentThread().interrupt();
                         throw new IOException("管理APIの待機が中断されました", error);
                     }
-                    last = (IOException) error;
+                    IOException ioError = (IOException) error;
+                    if (ioError.getMessage() != null
+                            && ioError.getMessage().startsWith(
+                                    "本体は起動しましたがプロキシーを提供できません:")) {
+                        throw ioError;
+                    }
+                    last = ioError;
                 }
             }
-            sleep(100L);
+            long maxPollMillis = Math.max(25L, timeout.toMillis() / 4L);
+            sleep(Math.min(starting ? 500L : 100L, maxPollMillis));
         }
-        throw new IOException("本体の管理APIが時間内に起動しませんでした",
-                last);
+        String message = controlReachable
+                ? "本体の起動処理が時間内に完了しませんでした"
+                        + (lastPhase != null && !lastPhase.isEmpty()
+                                ? " (phase=" + lastPhase + ")"
+                                : "")
+                : "本体の管理APIが時間内に起動しませんでした";
+        throw new IOException(message, last);
     }
 
     static void waitForExit(Properties status, Duration timeout)
@@ -161,10 +233,33 @@ final class ControlClient {
         } else {
             builder.GET();
         }
-        return HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .build()
-                .send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        return HTTP_CLIENT.send(builder.build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static String extractJsonString(Pattern pattern, String body,
+            String fallback) {
+        if (body == null) {
+            return fallback;
+        }
+        Matcher matcher = pattern.matcher(body);
+        return matcher.find() ? matcher.group(1) : fallback;
+    }
+
+    private static long extractJsonLong(Pattern pattern, String body,
+            long fallback) {
+        if (body == null) {
+            return fallback;
+        }
+        Matcher matcher = pattern.matcher(body);
+        if (!matcher.find()) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException error) {
+            return fallback;
+        }
     }
 
     private static void requireProperty(Properties properties, String key)
