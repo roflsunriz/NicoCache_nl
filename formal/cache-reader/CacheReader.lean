@@ -1,3 +1,4 @@
 import CacheReader.FilenameParser
 import CacheReader.TotalSize
 import CacheReader.IncrementalIndex
+import CacheReader.CostModel

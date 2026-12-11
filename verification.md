@@ -1,5 +1,10 @@
 # 検証手順
 
+## v1.9.14: Lean 4 コストモデルによるボトルネック導出と省メモリー・ストリーミング再生（2026-12-11）
+
+- Lean 4.36.0（ormal/cache-reader/CacheReader/CostModel.lean）で 1.9.13 の 5000万件時コストモデルを形式化し、1913_exceeds_32GiB_at_50M・1913_double_buffers_index・1913_rehash_waste_at_50M によりボトルネックを導出、さらに 1.9.14 変換後の 1914_fits_under_17GiB_at_50M・1914_more_than_2x_heap_reduction・compactSet_insert_mem・compactSet_remove_mem を lake build（全12ジョブ、エラー・警告・sorry なし）で証明した。
+- pwsh -NoProfile -File .\test-functional.ps1 -LibraryDirectory .\.test-work\build-dependencies で Java 11 互換コンパイル（-Xlint:all -Werror）、Extension ABI（970d26535d87bdd605a8b2d2a6d3426b5ee2aaca54579f92ce421aff240e93f8・1484項目）、CompactSingletonSortedSet 状態遷移、v1→v2 自動移行、.folder 削除時到達性ガード、CRC32 破損復旧を含む全36件が合格した（100,000ファイル名解析 20.7ms vs 正規表現 69.2ms、3.34x）。
+- pwsh -NoProfile -File .\test-launcher.ps1 および pwsh -NoProfile -File .\test-diagnostics.ps1 がすべて合格した。
 ## v1.9.13: Lean 4 形式検証と大規模キャッシュ読み取り高速化（2026-12-11）
 
 - Lean 4.36.0（ormal/cache-reader/）で CacheReader.FilenameParser・CacheReader.TotalSize・CacheReader.IncrementalIndex の3モジュールを形式化し、lake build（全10ジョブ、エラー・警告・sorry なし）で単一パス解析の等価性、kulow 事前判定の健全性、ストリーミング合計サイズ更新の厳密性、CRC32 破損復旧、増分スキャン等価性、進捗バッチ集計の厳密性を証明した。
