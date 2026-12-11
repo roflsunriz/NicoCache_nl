@@ -98,11 +98,11 @@ jobs:
             '-jar', $launcher,
             '--headless',
             '--setup',
-            '--setup-data-dir', $dataDir,
-            '--setup-https=true',
-            "--setup-trust-ca=${{ inputs.trust_ca }}",
-            "--setup-configure-proxy=${{ inputs.configure_proxy }}",
-            "--setup-auto-start=${{ inputs.auto_start }}"
+            "--user-data-root=$dataDir",
+            '--https=true',
+            "--trust-certificate=${{ inputs.trust_ca }}",
+            "--proxy=${{ inputs.configure_proxy }}",
+            "--autostart=${{ inputs.auto_start }}"
           )
           & $java @setupArgs 2>&1 | Tee-Object -FilePath $setupLog
           $setupExit = $LASTEXITCODE
@@ -119,16 +119,14 @@ jobs:
             throw "Headless first-run setup failed with exit code $setupExit"
           }
 
-      - name: Rollback OS changes and remove installed app
+      - name: Clean up installed app
         if: ${{ always() }}
         shell: pwsh
         run: |
           $appDir = '/Applications/NicoCache_nl'
-          $java = Join-Path $appDir 'jre/bin/java'
-          $launcher = Join-Path $appDir 'NicoCacheLauncher.jar'
-          $dataDir = (Resolve-Path '.test-work/macos-pkg-diagnosis/user-data' -ErrorAction SilentlyContinue).Path
-          if ((Test-Path -LiteralPath $java) -and (Test-Path -LiteralPath $launcher) -and $dataDir) {
-            & $java -jar $launcher --headless --setup-rollback --setup-data-dir $dataDir 2>&1 | Out-Host
+          $plist = Join-Path $HOME 'Library/LaunchAgents/jp.nicocache.NicoCache_nl.plist'
+          if (Test-Path -LiteralPath $plist) {
+            Remove-Item -LiteralPath $plist -Force
           }
           if (Test-Path -LiteralPath $appDir) {
             & sudo rm -rf $appDir
